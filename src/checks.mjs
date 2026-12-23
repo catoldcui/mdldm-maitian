@@ -3,6 +3,7 @@ import { evaluate, withTab, sleep, click } from './driver.mjs';
 import { SITE } from './site.mjs';
 import { timezone } from './timezone.mjs';
 import { parseDate, PAGE_ZONE, pageWall } from './when.mjs';
+import { igFind, igHead, igUrl, IG_USER, IG_TIME, IG_SHARE, IG_SCHEDULE, IG_DONE, IG_FAIL } from './instagram-web.mjs';
 import { ytList, ytSame, ytCheckSchedule, ytDraft, ytSettled, ytTimed, YT_SCHEDULE, YT_FORM, YT_BUTTONS, YT_MODALS, YT_SCHEDULE_BTN, YT_PUBLISH_BTN } from './youtube-studio.mjs';
 
 const firstLine = (t) => t.split('\n')[0].trim();
@@ -121,12 +122,10 @@ export async function zszCourses(title) {
 // 编辑器类名会变，整页找 data-mention 节点并去重（2026-11-12 第 37 期旧选择器读成 0/5，实际 5/5）
 export const douyinTopics = (tabId) => evaluate(tabId, `[...new Set([...document.querySelectorAll('[data-mention]')].map(e=>e.innerText.trim()).filter(Boolean))]`);
 
-// Instagram：左侧栏头像 → 用户名
-const IG_USER = `(()=>{const i=[...document.querySelectorAll('a[href] img[alt]')].find(i=>/的头像|profile picture/i.test(i.alt)&&i.getBoundingClientRect().x<150);return i?i.closest('a').getAttribute('href').replace(/\\//g,''):null})()`;
-const igHead = (caption) => [...firstLine(caption)].slice(0, 30).join('');
-
 // Instagram：定时内容页（/scheduled_content/，按周显示）里有没有这一期。从本周往后翻到定时所在那周
 // 定时中的 Reels 不在主页列表里（2026-11-15 麦田开源这期发现），查重必须先看这里
+// 有的账号没有网页定时，这一页写着「Sorry, this page isn't available.」（2026-12-23 见到）：登录着、连着两次都这么写，就是没有定时内容。
+// 英文的周视图没在真实页面见过，「Weekly」「Next week」来自网页自带的语言包
 export async function igScheduled(caption, scheduleIso) {
   const head = igHead(caption);
   const weeks = scheduleIso ? Math.max(0, Math.ceil((Date.parse(scheduleIso) - Date.now()) / (7 * 86400e3))) + 1 : 2;
@@ -134,7 +133,13 @@ export async function igScheduled(caption, scheduleIso) {
     let n = -1;
     for (let w = 0; w <= Math.min(weeks, 12); w++) {
       if (w) { if (!await click(id, `[...document.querySelectorAll('main [role=button],main button')].find(b=>(b.getAttribute('aria-label')||b.innerText).trim()==='下周'||/next week/i.test(b.getAttribute('aria-label')||''))`)) break; }
-      for (let i = 0; i < 6; i++) { await sleep(2500); n = await evaluate(id, `(()=>{const m=document.querySelector('main');if(!m||!/周视图|Week/.test(m.innerText))return -1;return m.innerText.split(${JSON.stringify(head)}).length-1})()`).catch(() => -1); if (n >= 0) break; }
+      for (let i = 0, gone = 0; i < 6; i++) {
+        await sleep(2500);
+        n = await evaluate(id, `(()=>{const m=document.querySelector('main');if(m&&/Sorry, this page isn.t available/.test(m.innerText)&&${IG_USER})return -2;if(!m||!/周视图|Week/.test(m.innerText))return -1;return m.innerText.split(${JSON.stringify(head)}).length-1})()`).catch(() => -1);
+        if (n >= 0) break;
+        gone = n === -2 ? gone + 1 : 0;
+        if (gone >= 2) { if (scheduleIso) throw new Error('Instagram 这个账号打不开定时内容页，网页上定不了时'); return null; }
+      }
       if (n < 0) throw new Error('Instagram 定时内容页没打开（没登录或页面改版）');
       if (n > 0) return { state: 'scheduled', detail: n > 1 ? `定时内容里有 ${n} 条同标题，可能发重了` : '定时内容里已有这一期', count: n };
     }
@@ -142,57 +147,51 @@ export async function igScheduled(caption, scheduleIso) {
   }, { wait: 6000 });
 }
 
-// Instagram：先看定时内容，再看自己主页 Reels 列表（逐条打开最近几条，配文第一行对得上就算）
+// Instagram：先看定时内容，再看自己主页 Reels 列表（逐条打开最近几条，配文第一行对得上就算）。没读到抛错，不当成没有
 export async function igExisting(caption, scheduleIso) {
-  const head = igHead(caption);
   const sch = await igScheduled(caption, scheduleIso);
   if (sch) return sch;
-  return withTab('https://www.instagram.com/', async (id) => {
-    let u = null;
-    for (let i = 0; i < 10 && !u; i++) { u = await evaluate(id, IG_USER).catch(() => null); if (!u) await sleep(2000); }
-    if (!u) throw new Error('Instagram 没登录或页面没打开');
-    await evaluate(id, `(location.href='/${u}/reels/',1)`);
-    let hrefs = [];
-    for (let i = 0; i < 10 && !hrefs.length; i++) { await sleep(2500); hrefs = await evaluate(id, `[...new Set([...document.querySelectorAll('a[href*="/reel/"]')].map(a=>a.getAttribute('href').replace(/^.*?(\\/reel\\/[^/]+\\/).*$/,'$1')))].slice(0,4)`).catch(() => []); }
-    for (const h of hrefs) {
-      await evaluate(id, `(location.href='${h}',1)`);
-      for (let i = 0; i < 8; i++) {
-        await sleep(2000);
-        if (await evaluate(id, `document.body.innerText.includes(${JSON.stringify(head)})`).catch(() => false)) return { state: 'published', detail: 'Instagram 上已有这一期', url: `https://www.instagram.com${h}` };
-      }
-    }
-    return null;
-  }, { wait: 6000 });
+  const code = await withTab('https://www.instagram.com/', (id) => igFind((e) => evaluate(id, e), sleep, caption), { wait: 6000 });
+  return code ? { state: 'published', detail: 'Instagram 上已有这一期', url: igUrl(code) } : null;
 }
 
 // Instagram：核对配文和定时，点一次「分享 / 预设发布时间」，等上传完。视频是点了之后才开始传的，十几分钟的要传十来分钟。
-// 失败也不重试（IG 只会说「无法分享」，重试有发重的风险）
-export async function igSubmit(tabId, caption, scheduleIso) {
+// 点之前先调 onClick 记下「点过了」，之后不管结果如何都不再点（IG 只会说「无法分享」，重试有发重的风险）。
+// 不管窗口上写成了还是没成，都再去主页看一眼：在了就是发出去了
+export async function igSubmit(tabId, caption, scheduleIso, onClick) {
   const DLG = `[...document.querySelectorAll('[role=dialog]')].map(d=>d.innerText).join('\\n')`;
   const BOX = `document.querySelector('[role=dialog] [contenteditable=true]')`;
   if (!await evaluate(tabId, `!!${BOX}`).catch(() => false)) return { ok: false, reason: 'Instagram 发帖窗口不见了（页面被关或刷新），要重新填' };
   const norm = (t) => String(t || '').replace(/\s+/g, '');
   if (norm(await evaluate(tabId, `${BOX}.innerText`)) !== norm(caption)) return { ok: false, reason: 'Instagram 配文和 publish.json 不一致' };
-  const want = scheduleIso ? '预设发布时间' : '分享';
+  const labels = scheduleIso ? IG_SCHEDULE : IG_SHARE, want = labels[0];
   if (scheduleIso) {
     const w = pageWall(Date.parse(scheduleIso), await evaluate(tabId, PAGE_ZONE), timezone()), exp = `${w.y}-${w.m}-${w.d} ${w.hh}:${w.mm}`;
-    const got = await evaluate(tabId, `(()=>{const t=${DLG};const m=t.match(/(\\d{4})年(\\d{1,2})月(\\d{1,2})日/);const h=document.querySelector('[role=dialog] input[aria-label=Hours]'),mi=document.querySelector('[role=dialog] input[aria-label=Minutes]');return (m?[+m[1],+m[2],+m[3]].join('-'):'')+' '+(h?+h.getAttribute('aria-valuenow'):'')+':'+(mi?+mi.getAttribute('aria-valuenow'):'')})()`);
+    const got = await evaluate(tabId, IG_TIME);
     if (got !== exp) return { ok: false, reason: `Instagram 定时不对：页面是 ${got}，应该是 ${exp}` };
   }
-  const BTN = `[...document.querySelectorAll('[role=dialog] div, [role=dialog] button')].filter(e=>e.childElementCount===0&&e.getClientRects().length&&e.innerText.trim()===${JSON.stringify(want)}).at(-1)`;
+  const BTNS = `[...document.querySelectorAll('[role=dialog] div, [role=dialog] button')].filter(e=>e.childElementCount===0&&e.getClientRects().length&&${JSON.stringify(labels)}.includes(e.innerText.trim()))`, BTN = `${BTNS}.at(-1)`;
   if (!await evaluate(tabId, `!!(${BTN})`)) return { ok: false, reason: `Instagram 找不到「${want}」按钮，没点` };
+  // 英文的「Share」太常见，要恰好一个；中文一直是取最后一个，不改
+  const n = await evaluate(tabId, `${BTNS}.filter(e=>e.innerText.trim()===${JSON.stringify(labels[1])}).length`);
+  if (n > 1) return { ok: false, reason: `Instagram 页面上有 ${n} 个「${labels[1]}」，分不清哪个是提交，没点` };
+  onClick();
   await click(tabId, BTN);
-  for (let i = 0; i < 240; i++) {   // 最多等 40 分钟
+  let said = '', done = false;
+  for (let i = 0, blank = 0; i < 240 && !done && !said; i++) {   // 最多等 40 分钟
     await sleep(10000);
-    const t = await evaluate(tabId, DLG).catch(() => '');
-    if (/无法分享|出错了|无法发布|couldn.t be shared|went wrong/i.test(t)) return { ok: false, reason: `Instagram 上传失败：${t.replace(/\n/g, ' ').slice(0, 60)}（没有重试，避免发重；请人工看一眼）` };
-    if (/已分享|已预设|已安排|预设好|has been shared|scheduled/i.test(t)) {
-      if (scheduleIso) return { ok: true, state: 'scheduled', detail: `已预设 ${scheduleIso.slice(0, 16).replace('T', ' ')}` };
-      const e = await igExisting(caption).catch(() => null);
-      return { ok: true, state: 'published', detail: '已分享', url: e && e.url };
-    }
+    const t = await evaluate(tabId, `(()=>{const b=${BOX},t=${DLG};return b?t.replace(b.innerText,''):t})()`).catch(() => '');   // 去掉配文，免得配文里的字被当成提示
+    if (IG_FAIL.test(t)) said = `上传失败：${t.replace(/\n/g, ' ').slice(0, 120)}`;
+    else if (IG_DONE.test(t)) done = true;
+    else if (t.trim()) blank = 0;
+    else if (++blank >= 3) said = '点了之后窗口不见了';
   }
-  return { ok: false, reason: 'Instagram 点了之后 40 分钟还没传完，请人工看一眼（不要再点第二次）' };
+  if (done && scheduleIso) return { ok: true, state: 'scheduled', detail: `已预设 ${scheduleIso.slice(0, 16).replace('T', ' ')}` };
+  let e = null;   // 主页列表刷新可能慢：最多看 4 次
+  for (let i = 0; i < 4 && !e; i++) { if (i) await sleep(20000); e = await igExisting(caption, scheduleIso).catch(() => null); }
+  if (e) return { ok: true, state: e.state, detail: done ? '已分享' : `已在 Instagram 上看到（窗口上${said || '40 分钟没变化'}）`, url: e.url };
+  if (done) return { ok: true, state: 'published', detail: '已分享，主页列表里还没看到' };
+  return { ok: false, reason: `Instagram ${said || '点了之后 40 分钟还没传完'}，主页里也没看到这一期（没有重试，避免发重；请人工看一眼，不要再点第二次）` };
 }
 
 // Threads：左侧栏「个人主页」→ /@用户名，找第一行对得上的串文

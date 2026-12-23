@@ -1,13 +1,14 @@
-// 视频公开后，用自己的账号在自己的视频下发一条带链接的评论（YouTube、TikTok）。
+// 视频公开后，用自己的账号在自己的视频下发一条带链接的评论（YouTube、TikTok、Instagram）。
 //
 // 真实页面核对情况（2026-12-23，英文界面）：
-//   已核对：自己视频页上的账号、视频编号、是否公开；评论框和发送按钮的位置（点开占位框 / 评论面板就能看到，空着时按钮是灰的）；
-//          已有评论的作者、文字和链接；YouTube 关了评论的样子；两家打字之后按钮都会变亮。
-//   真的发过：YouTube 一条（只有链接）、TikTok 一条（文字加链接），回页面都看到了。
+//   已核对：自己视频页上的账号、视频编号、是否公开；评论框和发送按钮的位置；已有评论的作者、文字和链接；YouTube 关了评论的样子。
+//          YouTube、TikTok 要点开占位框 / 评论面板才有按钮，空着时是灰的，打了字变亮；Instagram 空着时没有「Post」按钮，打了字才出现。
+//   真的发过：YouTube 一条（只有链接）、TikTok 一条（文字加链接）、Instagram 一条（文字加链接），回页面都看到了。
 //          TikTok 只有链接的那条点了发送，页面上看不到，也没弹窗，多半是被平台折叠了：评论接口返回 has_fold_comment。
-//   未核对：被平台拦下时弹什么。对不上就停下写明原因。
+//   未核对：被平台拦下时弹什么；Instagram 关了评论的样子。对不上就停下写明原因。
 import * as drv from './driver.mjs';
 import { sameLink, videoKey } from './comment-plan.mjs';
+import { IG_POST, IG_USER } from './instagram-web.mjs';
 
 const SEEN = `(e=>!!e&&e.getClientRects().length>0)`, TXT = `(e=>((e&&e.innerText)||'').replace(/[\\u200b\\ufeff]/g,'').replace(/\\s+/g,' ').trim())`;
 const all = (sel) => `[...document.querySelectorAll('${sel}')].filter(${SEEN})`;
@@ -16,12 +17,13 @@ const OFF = `(b=>!!b.disabled||b.hasAttribute('disabled')||b.getAttribute('aria-
 const YT_BOX = all('ytd-comments ytd-comment-simplebox-renderer #contenteditable-root'), YT_SEND = all('ytd-comments ytd-comment-simplebox-renderer #submit-button button');
 const YT_ENTRY = all('ytd-comments ytd-comment-simplebox-renderer #simplebox-placeholder');
 const TT_CBOX = all('[data-e2e="comment-input"] [contenteditable=true]'), TT_SEND = all('[data-e2e="comment-post"]');
-// 播放器自己的字幕设置框（标题 Captions）：没人点它，也会时有时无地出现在页面里，role 同样是 dialog。只放过它，别的弹窗一律算
+const IG_BOX = all('form textarea'), IG_SEND = `${all('form [role=button], form button')}.filter(b=>b.closest('form').querySelector('textarea')&&/^(Post|发布)$/.test(b.innerText.trim()))`;
+// TikTok 播放器自己的字幕设置框（标题 Captions）：没人点它，也会时有时无地出现在页面里，role 同样是 dialog。只放过它，别的弹窗一律算
 const TT_DIALOGS = `${all('[role=dialog]')}.filter(d=>!d.querySelector('[data-e2e="desktop-playback-caption-modal"]'))`;
-// 点完发送后一闪而过的提示。只用来写进原因，不拿来判断发没发成；两家提示条的真实结构都没见过
+// 点完发送后一闪而过的提示。只用来写进原因，不拿来判断发没发成；三家提示条的真实结构都没见过
 const NOTICES = `${all('[role=alert], [role=status], [class*=oast]')}.map(${TXT}).filter(Boolean)`;
 
-// 每家的页面读法。SNAP 一次读全，两家读出来是同一个形状：
+// 每家的页面读法。SNAP 一次读全，几家读出来是同一个形状：
 //   ids 页面上的视频编号（两处，都要对）、owner 登录的就是作者、open 公开、title 标题或文案、blocked 关了评论的提示、
 //   entry 评论框（含占位框）几个、boxes 编辑框里的字、send 发送按钮、dialogs 开着的弹窗、total 评论数（读不到是 null）、items 已读出几条、mine 自己发的
 const SITES = {
@@ -55,6 +57,19 @@ const SITES = {
         dialogs:[...${TT_DIALOGS}.map(txt).filter(Boolean),...(${all('[id*=captcha],[class*=captcha]')}.length?['人机验证']:[])], total:typeof n==='number'?n:null, items:items.length,
         mine:items.filter(c=>who(c)==='/@'+me).map(c=>({text:txt(c),links:[]}))}})()`,
     same: (a, b) => flat(a).slice(0, 80) === flat(b).slice(0, 80),   // 和作品列表查重一样，只比前 80 个字
+  },
+  instagram: {
+    page: (vid) => `https://www.instagram.com/p/${vid}/`,   // 用 /reel/ 打开会跳成连着往下刷的 Reels，页面里混着别人的视频
+    reach: () => `(document.querySelectorAll('video').forEach(v=>{v.muted=true;v.pause()}),1)`,
+    open: '', box: `${IG_BOX}[0]`, send: `${IG_SEND}[0]`,
+    // 每条评论都有一个带时间的固定链接 /p/<短码>/c/<编号>/，从它往上找到作者主页的链接，再往上一层就带着文字
+    snap: `(()=>{const txt=${TXT}, off=${OFF}, p=${IG_POST}, me=${IG_USER}||'';
+      const row=(a)=>{let e=a, who=''; for(let i=0;i<8&&e&&!who;i++){e=e.parentElement; if(e) who=([...e.querySelectorAll('a[href]')].map(x=>x.getAttribute('href')).find(h=>/^\\/[\\w.]+\\/$/.test(h))||'').slice(1,-1)} const t=txt(e); for(let i=0;i<4&&e&&txt(e)===t;i++) e=e.parentElement; return {who, text:txt(e)}};
+      const items=[...document.querySelectorAll('a[href*="/c/"]')].filter(a=>a.querySelector('time')).map(row);
+      return {ids:[p.code,p.at], owner:!!me&&p.user===me, title:p.caption, open:p.priv===false, blocked:p.closed?'这条作品关了评论':'',
+        entry:${IG_BOX}.length, boxes:${IG_BOX}.map(b=>b.value.trim()), send:${IG_SEND}.map(b=>({off:off(b)})),
+        dialogs:${all('[role=dialog]')}.map(txt).filter(Boolean), total:p.count, items:items.length, mine:items.filter(c=>c.who===me).map(c=>({text:c.text,links:[]}))}})()`,
+    same: (a, b) => flat(a) === flat(b),
   },
 };
 const flat = (s) => String(s || '').replace(/[\s\u200b\ufeff]+/g, '');

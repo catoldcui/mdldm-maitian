@@ -14,7 +14,7 @@
 //   ## 九、Instagram 整节就是配文（链接点不了，话题标签写在末尾）
 //   ## 十一、Threads  整节就是帖子（≤500 字；「> 」开头的说明行会去掉；可选一行「**话题：** xxx」，只能 1 个）
 //   ## 十二、TikTok   整节就是文案（话题写在末尾；「> 」开头的说明行会去掉；可选一行「**内容披露：** 自己的品牌」或「付费合作」，不写就不动那个开关）
-//   评论（可选，只有 YouTube 和 TikTok）：头部「> 评论链接：https://…」「> 评论文字：一句话」管整期；只管一家的，在那一节里写一行「**评论链接：** https://…」「**评论文字：** 一句话」
+//   评论（可选，只有 YouTube、TikTok 和 Instagram）：头部「> 评论链接：https://…」「> 评论文字：一句话」管整期；只管一家的，在那一节里写一行「**评论链接：** https://…」「**评论文字：** 一句话」
 // 工程目录里：成片.mp4、封面/cover-3x4.png、cover-4x3.png、cover-16x9.jpg（有哪个用哪个）
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, basename, dirname, sep } from 'node:path';
