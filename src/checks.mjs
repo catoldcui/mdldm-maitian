@@ -1,6 +1,9 @@
 // 发布前查重、填写后回读、自动提交。每个函数都失败即停，不硬来。
 import { evaluate, withTab, sleep, click } from './driver.mjs';
 import { SITE } from './site.mjs';
+import { timezone } from './timezone.mjs';
+import { parseDate } from './when.mjs';
+import { ytList, ytSame, ytCheckSchedule, YT_SCHEDULE, YT_SCHEDULE_BTN, YT_PUBLISH_BTN } from './youtube-studio.mjs';
 
 const firstLine = (t) => t.split('\n')[0].trim();
 
@@ -56,17 +59,13 @@ export async function xSubmit(tabId, text, scheduleIso) {
   return { ok: false, reason: 'X 点了提交，但定时列表和主页里都没找到这条，请人工看一眼（不要再点第二次）' };
 }
 
-// YouTube：Studio 列表里同标题的行
+// YouTube：Studio 列表里同标题的行（Videos 和 Shorts 都看），写成「已安排 Dec 25, 2026 https://youtu.be/…」。
+// 状态统一成中文词，不管界面是中文还是英文；列表没读到返回 null
 export async function ytRows(title) {
   return withTab('https://studio.youtube.com/', async (id) => {
-    const url = await evaluate(id, `location.href`);
-    const m = url.match(/channel\/([^/?]+)/); if (!m) return null;
-    await evaluate(id, `(location.href='https://studio.youtube.com/channel/${m[1]}/videos/upload',1)`);
-    // Studio 列表加载很慢：等到出现行（最多 60 秒），否则会误读成 0 条（2026-11-12 第 37 期）
-    for (let i = 0; i < 12; i++) { await sleep(5000); if (await evaluate(id, `document.querySelectorAll('ytcp-video-row').length`).catch(() => 0)) break; }
-    // 只取状态和日期，不要简介
-    return evaluate(id, `[...document.querySelectorAll('ytcp-video-row')].filter(r=>r.innerText.includes(${JSON.stringify(title)})).map(r=>{const t=r.innerText.replace(/\\s+/g,' ');const st=(t.match(/已安排|定时|首播|公开|不公开|私享|草稿|待处理/g)||[]).join('/');const d=(t.match(/\\d{4}年\\d+月\\d+日/)||[''])[0];const a=r.querySelector('a[href*="/video/"]');return (st||'状态未知')+(d?' '+d:'')+(a?' https://youtu.be/'+a.href.split('/video/')[1].split('/')[0]:'')})`);
-  }, { wait: 9000 });
+    const rows = await ytList((e) => evaluate(id, e), sleep);
+    return rows && ytSame(rows, title).map(r => [r.state, ((parseDate(r.date) || {}).y ? r.date : ''), r.url].filter(Boolean).join(' '));
+  }, { wait: 5000 });
 }
 
 // YouTube：上传对话框还开着、定时回读一致时，点一次「预定」
@@ -79,14 +78,12 @@ export async function ytSubmit(tabId, title, scheduleIso) {
     return { ok: false, reason: `YouTube 上传对话框已经关了，Studio 里是「${rows ? rows.join(' / ') : '没读到'}」；是草稿的话要点「编辑草稿」重新设定时` };
   }
   if (scheduleIso) {
-    const d = new Date(Date.parse(scheduleIso) + 8 * 3600e3), p = (n) => String(n).padStart(2, '0');
-    const want = `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日 ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
-    const got = await evaluate(tabId, `(()=>{const a=document.querySelector('#datepicker-trigger');const i=document.querySelector('ytcp-visibility-scheduler input, ytcp-datetime-picker input');return (a?a.innerText.trim():'')+' '+(i?i.value:'')})()`);
-    if (got !== want) return { ok: false, reason: `YouTube 定时不对：页面是「${got.trim() || '没设'}」，应该是 ${want}` };
+    const r = ytCheckSchedule(await evaluate(tabId, YT_SCHEDULE), Date.parse(scheduleIso), timezone());
+    if (!r.ok) return { ok: false, reason: `YouTube ${r.msg}` };
   }
   const btn = await evaluate(tabId, `(()=>{const b=${D}.querySelector('#done-button');return b?b.innerText.trim()+'|'+(b.hasAttribute('disabled')||b.getAttribute('aria-disabled')==='true'):''})()`);
-  const want = scheduleIso ? '预定' : '发布';
-  if (btn !== `${want}|false`) {
+  const want = scheduleIso ? '预定 / Schedule' : '发布 / Publish', [label, off] = btn.split('|');
+  if (off !== 'false' || !(scheduleIso ? YT_SCHEDULE_BTN : YT_PUBLISH_BTN).test(label)) {
     // 第 48 期：按钮是「保存」但视频其实已经公开了。先看 Studio 列表，确实已公开 / 已定时就记下来，不算失败
     const rows = await ytRows(title).catch(() => null);
     if (rows && rows.length === 1 && /已安排|定时|首播|公开/.test(rows[0]) && !/草稿|待处理|不公开|私享/.test(rows[0])) return { ok: true, state: /已安排|定时|首播/.test(rows[0]) && scheduleIso ? 'scheduled' : 'published', detail: `${rows[0].replace(/ https:\S+/, '')}（提交按钮是「${btn}」，Studio 列表核对）`, url: (rows[0].match(/https:\S+/) || [])[0] };

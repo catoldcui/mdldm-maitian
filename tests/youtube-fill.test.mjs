@@ -1,0 +1,103 @@
+// YouTube 适配器在假上传页上走一遍完整填写：假页面只认自己语言的日期和时间写法，填错写法就不生效。不联网、不开浏览器。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+
+const realTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...a) => realTimeout(fn, 0, ...a);   // 适配器里的等待不用真等
+let page = null;
+globalThis.chrome = { runtime: { id: 'test' }, debugger: { onDetach: { addListener() {} }, async attach() {}, async detach() {},
+  async sendCommand(_t, method, p) {
+    if (method === 'Runtime.evaluate') { const v = vm.runInContext(p.expression, page.ctx); return p.returnByValue ? { result: { value: v === undefined ? undefined : JSON.parse(JSON.stringify(v)) } } : { result: v ? { objectId: v } : {} }; }
+    if (method === 'DOM.setFileInputFiles') { p.objectId.files = p.files; page.uploaded(p.objectId); return {}; }
+    if (method === 'Input.insertText') { page.type(p.text); return {}; }
+    if (method === 'Input.dispatchKeyEvent') { if (p.type === 'keyUp') page.key(p.key); return {}; }
+    return {};
+  } } };
+const { default: youtube } = await import('../engine/lib/platforms/youtube.js');
+
+const FORMATS = {
+  en: { date: /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/, clock: /^\d{1,2}:\d{2} (AM|PM)$/, date0: 'Dec 23, 2026', clock0: '12:00 AM', tags: 'Tags' },
+  zh: { date: /^\d{4}年\d{1,2}月\d{1,2}日$/, clock: /^\d{2}:\d{2}$/, date0: '2026年12月23日', clock0: '00:00', tags: '标签' },
+};
+function fakePage(lang, zone, { label = '', stuck = false } = {}) {
+  const F = FORMATS[lang]; let active = null, step = 'details', opened = false, picking = false;
+  class El { constructor(o = {}) { Object.assign(this, { innerText: '', attrs: {}, ...o }); } focus() { active = this; } select() {} click() { this.onclick && this.onclick(); } getClientRects() { return [1]; } getAttribute(k) { return this.attrs[k] ?? null; } dispatchEvent() {} }
+  class Input extends El { get value() { return this._v || ''; } set value(v) { this._v = v; } }
+  const file = new Input(), image = new Input({ accept: 'image/jpeg,image/png' }), boxes = [new El({ innerText: 'file name' }), new El()];
+  const tagInput = new Input(), tags = [], kids = new El({ attrs: { 'aria-checked': 'false' }, onclick() { this.attrs['aria-checked'] = 'true'; } });
+  const trigger = new El({ innerText: F.date0, onclick() { picking = true; dateIn.value = trigger.innerText; } }), dateIn = new Input(), clock = new Input(); clock.value = F.clock0; clock.shown = F.clock0;
+  const review = new El({ onclick() { step = 'review'; } }), expand = new El({ onclick() { opened = true; } });
+  const all = (sel) => {
+    if (sel.startsWith('#textbox')) return file.files ? boxes : [];
+    if (sel === 'input[type=file]') return [file, image];
+    if (sel.startsWith('ytcp-date-picker')) return picking ? [dateIn] : [];
+    if (sel === 'ytcp-visibility-scheduler *') return label ? [{ childElementCount: 0, textContent: label }] : [];
+    throw new Error(`假页面不认识 ${sel}`);
+  };
+  const one = (sel) => ({ 'input[type=file][name=Filedata]': file, '#toggle-button': new El(), 'button[test-id=REVIEW]': review, 'tp-yt-paper-radio-button[name=VIDEO_MADE_FOR_KIDS_NOT_MFK]': kids,
+    '#second-container-expand-button': step === 'review' ? expand : null, '#datepicker-trigger': opened ? trigger : null }[sel] ?? (sel.includes(`aria-label="${F.tags}"`) ? tagInput : sel.includes('ytcp-datetime-picker input') && opened ? clock : null));
+  const Zoned = function () { return { resolvedOptions: () => ({ timeZone: zone }) }; };
+  const ctx = vm.createContext({ document: { querySelector: one, querySelectorAll: all }, getSelection: () => ({ selectAllChildren() {}, collapseToEnd() {} }), Event: class {}, Intl: { DateTimeFormat: Zoned } });
+  return { ctx, boxes, tags, kids, trigger, clock, image, file,
+    uploaded() {}, type(t) { if (active === tagInput) active.value = t; else if (active instanceof Input) active.value = t; else active.innerText = t; },
+    key(k) {
+      if (k === 'Escape') picking = false;
+      if (k !== 'Enter' || stuck) { if (stuck && active === clock) clock.value = clock.shown; return; }
+      if (active === tagInput) { tags.push(tagInput.value); tagInput.value = ''; }
+      if (active === dateIn && F.date.test(dateIn.value)) trigger.innerText = dateIn.value;
+      if (active === clock) { if (F.clock.test(clock.value)) clock.shown = clock.value; clock.value = clock.shown; }
+    } };
+}
+async function fill(p, schedule, { covers = {}, timezone = 'America/Los_Angeles' } = {}) {
+  const out = { log: [], note: [], fail: [] };
+  await youtube.fill({ tabId: 1, p, video: '/v/short.mp4', cover: (k) => covers[k] || null, timezone, schedule: schedule ? {} : null, scheduleAt: schedule ? Date.parse(schedule) : null,
+    log: (m) => out.log.push(m), note: (m) => out.note.push(m), fail: (m) => out.fail.push(m) });
+  return out;
+}
+const COPY = { title: 'Three knots every beginner should know', desc: 'Line one\nLine two\n\n#shorts', tags: ['knots', 'how to'] };
+const LA = 'America/Los_Angeles', BJ = 'Asia/Shanghai';
+
+// 期望的页面文字是手写的字面量
+for (const [name, lang, zone, label, iso, date, clock] of [
+  ['英文 · 太平洋 · 冬令时', 'en', LA, 'GMT-0800', '2026-12-25T18:00:00-08:00', 'Dec 25, 2026', '6:00 PM'],
+  ['英文 · 太平洋 · 夏令时', 'en', LA, '', '2027-07-04T18:30:00-07:00', 'Jul 4, 2027', '6:30 PM'],
+  ['英文 · 北京', 'en', BJ, 'GMT+0800', '2026-12-25T18:00:00-08:00', 'Dec 26, 2026', '10:00 AM'],
+  ['中文 · 太平洋 · 冬令时', 'zh', LA, 'GMT-0800', '2026-12-26T10:00:00+08:00', '2026年12月25日', '18:00'],
+  ['中文 · 太平洋 · 夏令时', 'zh', LA, '', '2027-07-05T09:30:00+08:00', '2027年7月4日', '18:30'],
+  ['中文 · 北京（原有行为）', 'zh', BJ, 'GMT+0800', '2026-12-26T10:00:00+08:00', '2026年12月26日', '10:00'],
+  ['日期不用改，只改时间', 'en', LA, '', '2026-12-23T23:45:00-08:00', 'Dec 23, 2026', '11:45 PM'],
+  ['午夜', 'en', LA, '', '2026-12-26T00:00:00-08:00', 'Dec 26, 2026', '12:00 AM'],
+]) test(`定时：${name}`, async () => {
+  page = fakePage(lang, zone, { label });
+  const r = await fill(COPY, iso);
+  assert.deepEqual(r.fail, []);
+  assert.deepEqual([page.trigger.innerText, page.clock.value], [date, clock]);
+  assert.equal(page.boxes[0].innerText, COPY.title); assert.equal(page.boxes[1].innerText, COPY.desc); assert.deepEqual(page.tags, COPY.tags);
+  assert.equal(page.kids.attrs['aria-checked'], 'true');
+  assert.equal(r.note.some(n => n.includes('config.timezone')), zone !== LA);
+});
+
+test('页面没吃进去时报错，不当成设好了', async () => {
+  page = fakePage('en', LA, { stuck: true });
+  assert.match((await fill(COPY, '2026-12-25T18:00:00-08:00')).fail.join(), /定时没设对/);
+});
+
+test('页面时区标签对不上：不填、报错', async () => {
+  page = fakePage('en', LA, { label: 'GMT+0300' });
+  const r = await fill(COPY, '2026-12-25T18:00:00-08:00');
+  assert.match(r.fail.join(), /对不上.*定时没有填/); assert.equal(page.clock.value, '12:00 AM');
+});
+
+test('竖版短片：没有封面、没有定时、没有标签和说明也能填', async () => {
+  page = fakePage('en', LA);
+  const r = await fill({ title: 'Quick tip' }, null);
+  assert.deepEqual(r.fail, []); assert.equal(page.image.files, undefined); assert.equal(page.file.files[0], '/v/short.mp4');
+  assert.ok(r.note.some(n => n.includes('没有 16:9 封面')));
+});
+
+test('有封面照旧上传缩略图', async () => {
+  page = fakePage('zh', BJ);
+  await fill(COPY, null, { covers: { '16x9': '/v/封面/cover-16x9.jpg' } });
+  assert.deepEqual(page.image.files, ['/v/封面/cover-16x9.jpg']);
+});

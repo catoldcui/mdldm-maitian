@@ -2,6 +2,7 @@
 import { evaluate, withTab, sleep } from './driver.mjs';
 import { DOUYIN_CARD } from './account-douyin.mjs';
 import { SITE } from './site.mjs';
+import { ytList, ytSame } from './youtube-studio.mjs';
 
 const J = JSON.stringify;
 // "1.2万" "578.3 萬" "6,017" "5.3K" → 数字
@@ -181,10 +182,9 @@ export const collectors = {
   },
   async youtube({ url, p }) {
     const id = idOf(url, /youtu\.be\/([\w-]+)/);
-    const c = await withTab('https://studio.youtube.com/', async (t) => {
-      await evaluate(t, `(location.href = location.href.replace(/(\\/channel\\/[^/]+).*/, '$1/videos/upload'), 1)`); await sleep(10000);
-      return evaluate(t, `(()=>{const r=[...document.querySelectorAll('ytcp-video-row')].find(r=>{const a=r.querySelector('a[href*="/video/"]');return (${J(id)}&&a&&a.href.includes(${J(id)}))||((r.querySelector('#video-title')||{}).innerText||'').trim()===${J(p.title)}});if(!r)return null;const g=(k)=>((r.querySelector('.tablecell-'+k)||{}).innerText||'').trim();return {views:g('views'),comments:g('comments'),likes:g('likes')}})()`);
-    }, { wait: 9000 });
+    // Videos 和 Shorts 两个标签页都找；有链接按视频 ID 认，没有才按标题
+    const rows = await withTab('https://studio.youtube.com/', (t) => ytList((e) => evaluate(t, e), sleep), { wait: 5000 });
+    const c = rows && ((id && rows.find(r => r.id === id)) || ytSame(rows, p.title)[0]);
     return c && { views: num(c.views), comments: num(c.comments), likes: num(c.likes) };
   },
   // X：视频帖 + 它引用的长文帖子一起算（长文链接记在任务备注里「长文 https://x.com/…/status/…」）
