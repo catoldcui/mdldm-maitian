@@ -2,7 +2,8 @@
 //
 // 选择器优先用 data-tt / data-e2e，和界面语言无关。来源与核对情况（2026-12-22）：
 //   真实页面核对过（英文界面，只读）：作品列表的行、标题链接、时间标签、数字列；主页的 Followers。
-//   只在 TikTok 公开的前端脚本里读到、没在真实页面见过：定时行的闹钟图标、空列表、定时面板的新旧两版。
+//   只在 TikTok 公开的前端脚本里读到、没在真实页面见过：定时行、空列表、定时面板的新旧两版。
+//   真实页面上的图标都没带 data-tt，所以定时行多半认不到闹钟图标，靠「时间在将来」来认。
 import { pickZone, checkWall, instants, wallTime, parseClock, parseDate, parseOffset } from './when.mjs';
 
 const TT = (s) => `[data-tt="components_${s}"]`;
