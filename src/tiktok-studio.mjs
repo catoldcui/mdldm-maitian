@@ -17,17 +17,15 @@ export const TT_LIST = `(()=>{
       alarm:!!r.querySelector('${TT('PublishStageLabel_IconAlarm')}'), privacy:txt(r.querySelector('${TT('PrivacyCell_TUXButton')}')), views:n[0]||'', likes:n[1]||'', comments:n[2]||''}})};
 })()`;
 
-// 列表里的时间标签：「Dec 25, 6:00 PM」「12月25日 18:00」，今年的不写年份；定时的可能带 GMT 偏移。读不出返回 null
+// 列表里的时间标签：「Dec 25, 6:00 PM」「12月25日 18:00」，多半不写年份；定时的可能带 GMT 偏移。读不出返回 null。
+// 没写年份的取最近的一次，最多到 31 天以后（TikTok 最远定 30 天）：12 月看到的 Jan 5 是明年的定时，1 月看到的 Dec 29 是去年发的。
+// shortcut: 将近一年前发的会当成下个月的定时；只在同一段文案隔了一年还查时才碰得到，到时候再读详情页
 export function ttTime(label, zone, now = Date.now()) {
   const c = parseClock(label); if (!c) return null;
-  let d = parseDate(label);
-  if (!d) {
-    const y = wallTime(now, zone).y, zh = label.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/), en = label.match(/\b([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2})\b/);
-    d = zh ? { y, m: +zh[1], d: +zh[2] } : en ? parseDate(`${en[1]} ${en[2]}, ${y}`) : null;
-  }
-  if (!d) return null;
-  const off = parseOffset(label);
-  return off === null ? instants({ ...d, ...c }, zone)[0] ?? null : Date.UTC(d.y, d.m - 1, d.d, c.hh, c.mm) - off * 60000;
+  const off = parseOffset(label), at = (d) => !d ? null : off === null ? instants({ ...d, ...c }, zone)[0] ?? null : Date.UTC(d.y, d.m - 1, d.d, c.hh, c.mm) - off * 60000;
+  const full = parseDate(label); if (full) return at(full);
+  const zh = label.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/), en = label.match(/\b([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2})\b/), y0 = wallTime(now, zone).y;
+  return [y0 + 1, y0, y0 - 1].map(y => at(zh ? { y, m: +zh[1], d: +zh[2] } : en ? parseDate(`${en[1]} ${en[2]}, ${y}`) : null)).find(t => t !== null && t <= now + 31 * 86400e3) ?? null;
 }
 
 // 文案对得上的作品。列表里显示的是整段文案；只比前 80 个字，空白和零宽字符不算

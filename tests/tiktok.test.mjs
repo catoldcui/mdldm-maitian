@@ -44,6 +44,10 @@ test('时间标签：没写年份按今年，中英文、带偏移、跨年', ()
     ['Dec 25, 6:00 PM', LA, '2026-12-26T02:00:00Z'], ['Jul 4, 6:30 PM', LA, '2026-07-05T01:30:00Z'], ['12月25日 18:00', LA, '2026-12-26T02:00:00Z'],
     ['Jan 2, 2027, 9:00 AM', LA, '2027-01-02T17:00:00Z'], ['Dec 26, 10:00 AM', BJ, '2026-12-26T02:00:00Z'], ['Dec 25, 6:00 PM (GMT-8)', BJ, '2026-12-26T02:00:00Z'],
   ]) assert.equal(ttTime(s, z, NOW), Date.parse(want), s);
+  for (const [s, now, want] of [['Jan 5, 9:05 AM', NOW, '2027-01-05T17:05:00Z'], ['1月5日 09:05', NOW, '2027-01-05T17:05:00Z'], ['Jan 5, 9:05 AM (GMT-8)', NOW, '2027-01-05T17:05:00Z'], ['Mar 5, 9:05 AM', NOW, '2026-03-05T17:05:00Z'],
+    ['Dec 29, 6:00 PM', Date.parse('2027-01-02T08:00:00Z'), '2026-12-30T02:00:00Z'], ['Dec 29, 6:00 PM', Date.parse('2026-12-29T20:00:00Z'), '2026-12-30T02:00:00Z']]) assert.equal(ttTime(s, LA, now), Date.parse(want), `${s} · ${new Date(now).toISOString()}`);
+  const row = (now) => ttSame({ zone: LA, rows: [{ caption: 'Hi', url: 'https://www.tiktok.com/@someone/video/71', label: 'Jan 5, 9:05 AM', alarm: false }] }, 'Hi', now)[0].state;
+  assert.equal(row(NOW), '已安排', '跨年的定时不能当成已发布'); assert.equal(row(Date.parse('2027-01-06T08:00:00Z')), '已发布');
   for (const s of ['Under review', 'Dec 25', '', '6:00 PM']) assert.equal(ttTime(s, LA, NOW), null, s);
 });
 

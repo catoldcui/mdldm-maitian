@@ -78,7 +78,7 @@ async function captionOk(ctx) {
 }
 
 // 新版定时面板是两个下拉：0 日期、1 时间，各自的列表用 aria-controls 认（两个可以同时开着）。
-// 用页面里的点击，不用真实鼠标：TikTok 的新功能导览有一层盖住整页的遮罩，会吃掉鼠标的第一下（2026-12-23 第一次试填，日期就没选上）。
+// 用页面里的点击，不用真实鼠标：TikTok 的新功能导览有一层盖住整页的遮罩，会吃掉鼠标的第一下（2026-12-23 第一次试填日期没选上，多半是它；看前端脚本推断的）。
 // 点不了的格子（超出 TikTok 允许的天数、已经过去的时间）不点，返回 false
 const tap = (T, expr) => evaluate(T, `(()=>{const e=${expr}; if(!e||e.disabled||e.getAttribute('data-disabled')==='true') return false; e.click(); return true})()`);
 const combo = (i) => `document.querySelectorAll('.scheduled-picker .schedule-picker [role=combobox]')[${i}]`;
