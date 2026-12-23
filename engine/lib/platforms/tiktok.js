@@ -5,10 +5,23 @@ import { TT_SCHEDULE, ttZone, ttCheckSchedule, ttList, ttSame } from '../../../s
 // TikTok Studio 网页上传：选视频 → 文案 →（定时）→（内容披露）→ 停下，由你点 Post / Schedule。这里没有任何自动点发布的代码。
 // data-e2e 和 class 来自 TikTok 公开的前端脚本（2026-12-22）。
 // 真实页面核对过（2026-12-23，英文界面）：上传框、文案框、上传完成状态、定时单选、第一次用定时的说明弹窗。
-// 还没核对：定时面板里的日期和时间、内容披露打开后的两个选项。
+// 还没核对：替你点 Allow、定时面板里的日期和时间、话题联想列表、内容披露打开后的两个选项。
 const BOX = `document.querySelector('[data-e2e=caption_container] [contenteditable=true]')`;
 const STATUS = `document.querySelector('[data-e2e=upload_status_container]')`;
 const RADIO = `document.querySelector('[data-e2e=schedule_container] input[name=postSchedule][value=schedule]')`;
+const PANEL = `!!document.querySelector('.scheduled-picker')`;
+// 第一次用定时，TikTok 会问能不能先把视频存到它那边。用户定了由代码同意，只认这一个弹窗：标题整句 → 同意按钮的字。
+// 三种语言的原文来自 TikTok 公开的语言包 creator_center/i18n/2.0.0.2735 的 scheduler_confirm_title / _cta1（2026-12-23）
+const CONSENT = {
+  'Allow your video to be saved for scheduled posting?': 'Allow',
+  '允许平台保存你的视频供预约发布之用？': '允许',
+  '允許儲存您的影片供排程之用？': '允許',
+};
+// 只数真正的弹窗：新功能提示气泡的 role 也是 dialog，不算
+const MODALS = `[...document.querySelectorAll('.TUXModal[role=dialog], .common-modal[role=dialog]')].filter(e=>e.getClientRects().length)`;
+const TITLE = `(e=>e.innerText.trim().split('\\n')[0].trim())`;
+// 可见弹窗只有一个、标题整句相等、同意按钮只有一个，三条都满足才给出按钮
+const ALLOW = `(()=>{const d=${MODALS}, want=d.length===1&&${JSON.stringify(CONSENT)}[${TITLE}(d[0])], b=want?[...d[0].querySelectorAll('button, [role=button]')].filter(e=>e.getClientRects().length&&e.innerText.trim()===want):[]; return b.length===1?b[0]:null})()`;
 const flat = (s) => String(s || '').replace(/[\s\u200b\ufeff]+/g, '');
 
 async function key(T, k, code, extra = {}) {
@@ -17,8 +30,30 @@ async function key(T, k, code, extra = {}) {
   await send(T, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base });
 }
 
+// #话题 要从联想列表里选中，编辑器才当它是话题（2026-12-23 的前端脚本只把选中的写进提交内容，打完按空格不算）。
+// 只点完全同名的那一项；选中后编辑器自己补一个空格，用它判断真的选上了
+async function pickTag(T, tag) {
+  const opt = `[...document.querySelectorAll('[role=option] .hash-tag-topic')].find(e=>e.getClientRects().length&&e.innerText.trim()===${JSON.stringify(tag)})`;
+  if (!await waitFor(T, `!!${opt}`, 4000, 300) || !await click(T, opt)) return false;
+  return !!await waitFor(T, `${BOX}.innerText.replace(/[\\u200b\\ufeff\\n]+/g,'').replace(/\\u00a0/g,' ').endsWith(${JSON.stringify(`${tag} `)})`, 2000, 200);
+}
+// 打一行字，返回没选上的话题
+async function typeLine(T, line) {
+  const plain = []; let picked = false;
+  for (const [i, part] of line.split(/((?<!\S)#[\p{L}\p{N}_]+)/u).entries()) {
+    const s = picked ? part.replace(/^ /, '') : part;
+    if (!s) continue;
+    await insertText(T, s);
+    picked = i % 2 === 1 && await pickTag(T, s);
+    if (i % 2 && !picked) plain.push(s);
+  }
+  // 以没选上的 #话题 或 @人 结尾时联想列表还开着，这时回车会选中别的联想项：先补一个空格把它收起来
+  if (!picked && /[#@]\S*$/.test(line)) await insertText(T, ' ');
+  return plain;
+}
+
 async function caption(ctx) {
-  const { tabId: T, p } = ctx;
+  const { tabId: T, p } = ctx, plain = [];
   // 选完视频，TikTok 会把文件名填进文案框：先清空。编辑器自己管选区，要用真实的全选 + 退格
   for (let i = 0; i < 3 && flat(await evaluate(T, `${BOX}.innerText`)); i++) {
     await evaluate(T, `(${BOX}.focus(), 1)`); await sleep(200);
@@ -28,13 +63,13 @@ async function caption(ctx) {
   await evaluate(T, `(${BOX}.focus(), 1)`);
   const lines = p.caption.split('\n');
   for (const [i, l] of lines.entries()) {
-    // 以 #话题 或 @人 结尾时联想列表还开着，这时回车会选中联想项：先补一个空格把它收起来
-    if (l) await insertText(T, /[#@]\S*$/.test(l) ? `${l} ` : l);
+    if (l) plain.push(...await typeLine(T, l));
     await sleep(300);
     if (i < lines.length - 1) await pressKey(T, 'Enter');
   }
   await sleep(800);
   if (await captionOk(ctx)) ctx.log(`文案：${p.caption.length} 字`);
+  if (plain.length) ctx.note(`TikTok 的联想列表里没选到这些话题，现在是普通文字，发出去可能不算话题：${plain.join(' ')}`);
   if (/@\S/.test(p.caption)) ctx.note('文案里的 @ 是普通文字，要真的提到对方，请在页面上重新输入并从列表里选');
 }
 async function captionOk(ctx) {
@@ -83,10 +118,17 @@ async function schedule(ctx) {
   if (!await waitFor(T, `!!${RADIO}`, 8000)) { ctx.fail(`找不到定时选项，${manual}`); return; }
   if (await evaluate(T, `${RADIO}.disabled`)) { ctx.fail(`定时选项点不了（可见范围是仅自己可见时不能定时），${manual}`); return; }
   await evaluate(T, `(${RADIO}.click(), 1)`);
-  // 第一次用定时，TikTok 会弹一个要你同意的说明：不替你点
-  if (!await waitFor(T, `!!document.querySelector('.scheduled-picker')`, 6000)) {
-    const ask = await evaluate(T, `(()=>{const d=[...document.querySelectorAll('.common-modal[role=dialog]')].find(e=>e.getClientRects().length);return d?d.innerText.trim().split('\\n')[0]:''})()`);
-    ctx.fail(ask ? `TikTok 弹出了要你同意的说明「${ask}」，请自己看完再决定；${manual}` : `定时面板没有打开，${manual}`);
+  // 面板和弹窗一起等。同意的说明只点一次，点完面板没出来就停下，不再点
+  let allowed = '', open = await waitFor(T, `${PANEL}?'panel':${ALLOW}?'ask':''`, 6000, 300);
+  if (open === 'ask') {
+    allowed = await evaluate(T, `(()=>{const b=${ALLOW}, t=b?b.innerText.trim():''; if(b) b.click(); return t})()`);
+    if (allowed) ctx.log(`第一次用定时：已替你点了 ${allowed}，定时的视频会先存到 TikTok`);
+    open = allowed && await waitFor(T, PANEL, 10000, 300);
+  }
+  if (!open) {
+    const ask = await evaluate(T, `${MODALS}.map(${TITLE}).filter(Boolean).join('」「')`);
+    const why = allowed ? `已点 ${allowed}，但定时面板没打开${ask ? `，页面上还有弹窗「${ask}」` : ''}` : ask ? `TikTok 弹出了要你同意的说明「${ask}」，请自己看完再决定` : '定时面板没有打开';
+    ctx.fail(`${why}；${manual}`);
     return;
   }
   await sleep(500);

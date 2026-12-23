@@ -60,15 +60,16 @@ globalThis.chrome = { runtime: { id: 'test' }, debugger: { onDetach: { addListen
 const { default: tiktok } = await import('../engine/lib/platforms/tiktok.js');
 
 // 假上传页：kind = new | new12 | old。点击按「横坐标 = 元素编号」命中，和真实鼠标点击走同一条路
-function fakePage({ kind = 'new', zone = LA, label = '', consent = false, priv = false, shift = 0, reset = false } = {}) {
-  const els = []; let active = null, picker = false, open = '', month = { y: 2026, m: 12 }, posted = 0, popup = false;
+// modals = 选「定时」后弹出的窗口 [标题, 按钮…]；点了同意按钮之后，opens 决定定时面板出不出来。noTag = 联想列表里没有的话题
+function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = true, priv = false, shift = 0, reset = false, noTag = [] } = {}) {
+  const els = []; let active = null, picker = false, open = '', month = { y: 2026, m: 12 }, posted = 0, popup = false, shown = []; const pressed = [];
   const el = (o = {}) => { const e = Object.defineProperties({ innerText: '', getClientRects: () => [1], scrollIntoView() {}, getBoundingClientRect: () => ({ x: els.indexOf(e), y: 0, width: 0, height: 0 }), focus() { active = e; }, click() { e.onclick && e.onclick(); }, querySelector: (s) => e.querySelectorAll(s)[0] || null, querySelectorAll: () => [] }, Object.getOwnPropertyDescriptors(o)); els.push(e); return e; };
-  const st = { date: { y: 2026, m: 12, d: 23 }, hh: 0, mm: 30, caption: '', disclosed: false, boxes: [false, false], files: null };
+  const st = { date: { y: 2026, m: 12, d: 23 }, hh: 0, mm: 30, caption: '', disclosed: false, boxes: [false, false], files: null, tags: [] };
   const M = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' '), p2 = (n) => String(n).padStart(2, '0');
   const hour = () => (st.hh + shift + 24) % 24, h12 = kind === 'new12';
   const clockText = () => h12 ? `${hour() % 12 || 12}:${p2(st.mm)} ${hour() >= 12 ? 'PM' : 'AM'}` : `${p2(hour())}:${p2(st.mm)}`;
   const box = el({ get innerText() { return st.caption; } }), file = el({ accept: '.mp4,.mov' });
-  const radio = el({ disabled: priv, onclick() { picker = !consent; } }), post = el({ onclick() { posted++; } });
+  const radio = el({ disabled: priv, onclick() { picker = !modals.length; shown = modals.map(dialog); } }), post = el({ onclick() { posted++; } });
   const dateNew = el({ onclick() { open = 'date'; } }), timeNew = el({ onclick() { open = 'time'; } });
   const wrap = (combo, text) => el({ get innerText() { return text(); }, querySelectorAll: () => [combo] });
   const pDate = wrap(dateNew, () => `${M[st.date.m - 1]} ${st.date.d}, ${st.date.y}`), pTime = wrap(timeNew, clockText);
@@ -83,20 +84,27 @@ function fakePage({ kind = 'new', zone = LA, label = '', consent = false, priv =
   const sw = el({ onclick() { st.disclosed = !st.disclosed; } }), checks = [0, 1].map(i => el({ get checked() { return st.boxes[i]; }, onclick() { st.boxes[i] = !st.boxes[i]; } }));
   const disc = el({ querySelectorAll: (s) => s.includes('.switch') ? [sw] : st.disclosed ? checks : [] });
   const sched = el({ querySelectorAll: (s) => kind.startsWith('new') ? { '.schedule-picker': [pDate, pTime], '.timezone-select': label ? [el({ innerText: label })] : [] }[s] || [] : s === 'input' ? [timeOld, dateOld] : [] });
+  // 弹窗结构照 2026-12-23 真实页面记下的：第一行是标题，底下两个 <button>。点哪个都会关掉，点了什么记在 pressed 里
+  const dialog = ([title, ...buttons]) => { const b = buttons.map(t => el({ innerText: t, onclick() { pressed.push(t); shown = []; picker = opens && !/Cancel|取消/.test(t); } })); return el({ innerText: `${title}\nWhen you schedule a video…\n${buttons.join('\n')}`, querySelectorAll: () => b }); };
+  const tip = el({ innerText: 'New editing features added\nGot it' });
+  // 联想列表：第一项总是别的话题（按回车会选中它）；点一项，编辑器把打了一半的话题换成它，后面补一个空格
+  const typing = () => popup && (st.caption.match(/#[^\s#]+$/) || [''])[0];
+  const option = (t) => el({ innerText: t, onclick() { st.caption = st.caption.slice(0, -typing().length) + t + ' '; st.tags.push(t); popup = false; } });
   const all = (s) => {
+    if (s === '[role=option] .hash-tag-topic') return typing() ? [`${typing()}s`, typing()].filter(t => !noTag.includes(t)).map(option) : [];
     if (s === '.scheduled-picker .schedule-picker [role=combobox]') return [dateNew, timeNew];
     if (s === '.scheduled-picker input') return [timeOld, dateOld];
     if (s === '.schedule-picker-panel' || s === '.calendar-wrapper') return open === 'date' ? [panel] : [];
     if (s === '[role=listbox]') return open === 'time' ? (h12 ? [hours, mins, mer] : [hours, mins]) : [];
     if (s.includes('timepicker-left')) return open === 'time' ? hours.opts : [];
     if (s.includes('timepicker-right')) return open === 'time' ? mins.opts : [];
-    if (s === '.common-modal[role=dialog]') return consent ? [el({ innerText: 'Allow your video to be saved for scheduled posting?\nWhen you schedule a video…\nCancel\nAllow', onclick() { posted++; } })] : [];
+    if (s.endsWith('[role=dialog]')) return s.split(', ').includes('[role=dialog]') ? [tip, ...shown] : shown;   // 只写 [role=dialog] 会连新功能提示气泡一起数进来
     throw new Error(`假页面不认识 ${s}`);
   };
   const one = (s) => s.startsWith('input[type=file]') ? file : s.includes('caption_container') ? (st.files ? box : null) : s.includes('postSchedule') ? radio : s === '.scheduled-picker' ? (picker ? sched : null) : s.includes('disclose_content') ? disc : s.includes('upload_status') ? null : null;
   const ctx = vm.createContext({ Number, NaN, Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: zone }) }) }, document: { querySelector: one, querySelectorAll: all } });
   let all_ = false;
-  return { ctx, st, post, get posted() { return posted; },
+  return { ctx, st, post, pressed, get posted() { return posted; },
     upload(f) { st.files = f; st.caption = 'final_export_v3'; },
     type(t) { st.caption = all_ ? t : st.caption + t; all_ = false; popup = /[#@]\S*$/.test(st.caption); },
     key(k, c) { if (c && c.includes('selectAll')) all_ = true; else if (k === 'Backspace') { st.caption = all_ ? '' : st.caption.slice(0, -1); all_ = false; } else if (k === 'Enter') st.caption += popup ? 'WRONG_SUGGESTION' : '\n'; },
@@ -134,10 +142,41 @@ test('页面显示差 16 小时、日期被重置：都报错', async () => {
   assert.match(ttCheckSchedule(s, Date.parse('2026-12-26T02:00:00Z'), LA, NOW).msg, /差 16 小时/);
 });
 
-test('弹出要同意的说明、仅自己可见、时区对不上：不替用户点，停下说明', async () => {
-  page = fakePage({ consent: true }); const r = await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00');
+const ASK = 'Allow your video to be saved for scheduled posting?', AT = '2026-12-25T18:00:00-08:00';
+for (const [title, no, yes] of [[ASK, 'Cancel', 'Allow'], ['允许平台保存你的视频供预约发布之用？', '取消', '允许'], ['允許儲存您的影片供排程之用？', '取消', '允許']]) test(`第一次用定时的说明「${title}」：点一次同意，接着填好定时`, async () => {
+  page = fakePage({ modals: [[title, no, yes]] }); const r = await fill({ caption: CAP }, AT); await tiktok.afterUpload(r.ctx);
+  assert.deepEqual(r.fail, []); assert.deepEqual(page.pressed, [yes]); assert.equal(page.posted, 0);
+  assert.deepEqual([page.st.date, page.st.hh, page.st.mm], [{ y: 2026, m: 12, d: 25 }, 18, 0]);
+  assert.ok(r.log.includes(`第一次用定时：已替你点了 ${yes}，定时的视频会先存到 TikTok`));
+});
+
+test('点完同意面板没出来：停下写明，不再点第二次', async () => {
+  page = fakePage({ modals: [[ASK, 'Cancel', 'Allow']], opens: false }); const r = await fill({ caption: CAP }, AT);
   await tiktok.afterUpload(r.ctx);   // 传完再核对时，不能用「没设」盖掉真正的原因
-  assert.equal(r.fail.length, 1); assert.match(r.fail[0], /要你同意的说明「Allow your video to be saved for scheduled posting\?」.*自己看完再决定/); assert.equal(page.posted, 0);
+  assert.equal(r.fail.length, 1); assert.match(r.fail[0], /^已点 Allow，但定时面板没打开；定时没有设好/); assert.deepEqual(page.pressed, ['Allow']); assert.equal(page.posted, 0);
+});
+
+for (const [name, modals] of [
+  ['标题不一样', [['Allow TikTok to use your video for ads?', 'Cancel', 'Allow']]],
+  ['标题多几个字', [[`${ASK} And promoted`, 'Cancel', 'Allow']]],
+  ['有两个弹窗', [[ASK, 'Cancel', 'Allow'], ['Turn on automatic content checks?', 'Cancel', 'Turn on']]],
+  ['同意按钮有两个', [[ASK, 'Allow', 'Allow']]],
+  ['按钮的字不一样', [[ASK, 'Cancel', 'Allow all']]],
+]) test(`同意说明 · ${name}：一个都不点，停下并报出标题`, async () => {
+  page = fakePage({ modals }); const r = await fill({ caption: CAP }, AT); await tiktok.afterUpload(r.ctx);
+  assert.deepEqual(page.pressed, []); assert.equal(page.posted, 0);
+  assert.equal(r.fail.length, 1); assert.ok(r.fail[0].startsWith(`TikTok 弹出了要你同意的说明「${modals.map(m => m[0]).join('」「')}」，请自己看完再决定`), r.fail[0]);
+});
+
+test('话题：只选完全同名的联想项；列表里没有的留成普通文字并写明', async () => {
+  page = fakePage(); let r = await fill({ caption: CAP }, null);
+  assert.deepEqual(page.st.tags, ['#knots', '#howto']); assert.equal(page.st.caption, `${CAP} `); assert.ok(!r.note.some(n => /普通文字/.test(n)));
+  page = fakePage({ noTag: ['#knots'] }); r = await fill({ caption: 'Try #knots, then #howto today\n#knots\nBye' }, null);
+  assert.deepEqual(r.fail, []); assert.deepEqual(page.st.tags, ['#howto']); assert.equal(page.st.caption, 'Try #knots, then #howto today\n#knots \nBye');
+  assert.match(r.note.join(), /没选到这些话题.*#knots #knots/);
+});
+
+test('仅自己可见、时区对不上：停下说明', async () => {
   page = fakePage({ priv: true }); assert.match((await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00')).fail.join(), /不能定时/);
   page = fakePage({ label: 'GMT+3' }); assert.match((await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00')).fail.join(), /对不上/);
 });
