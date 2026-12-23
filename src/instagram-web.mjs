@@ -52,6 +52,13 @@ export async function igFind(run, sleep, caption) {
 }
 
 // ---------- 创建窗口：文字来自网页自带的语言包（2026-12-23），中文是原来就有的 ----------
+// 定时面板。英文的写法来自网页自己的代码，没在真实页面见过：日期按钮是「Fri, Dec 25, 2026」，时间是 12 小时制，多一格「AM PM」（0 上午、1 下午）
+export const IG_DATE_BTN = `[...document.querySelectorAll('[role=dialog] *')].filter(e=>e.childElementCount===0&&/^\\d{4}年\\d{1,2}月\\d{1,2}日|^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)[a-z]*, [A-Z]/.test(e.textContent.trim())).at(-1)`;
+export const IG_AMPM = `document.querySelector('[role=dialog] input[aria-label="AM PM"]')`;
+// 面板上现在设的时间，统一成「2026-12-25 18:0」；读不出的部分是空的
+export const IG_TIME = `(()=>{const e=${IG_DATE_BTN}, t=e?e.textContent.trim():'', z=t.match(/(\\d{4})年(\\d{1,2})月(\\d{1,2})日/), n=t.match(/([A-Z][a-z]{2})[a-z]* (\\d{1,2}), (\\d{4})/), v=(i)=>i?+i.getAttribute('aria-valuenow'):'';
+  const h=v(document.querySelector('[role=dialog] input[aria-label=Hours]')), m=v(document.querySelector('[role=dialog] input[aria-label=Minutes]')), ap=v(${IG_AMPM});
+  return (z?[+z[1],+z[2],+z[3]].join('-'):n?[+n[3],'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(n[1])/3+1,+n[2]].join('-'):'')+' '+(h===''||ap===''?h:h%12+12*ap)+':'+m})()`;
 export const IG_SHARE = ['分享', 'Share'], IG_SCHEDULE = ['预设发布时间', 'Schedule'];
 export const IG_DONE = /已分享|已预设|已安排|预设好|has been (shared|scheduled)|(post|reel) (shared|scheduled)|(shared|scheduled) reel/i;
 export const IG_FAIL = /无法分享|出错了|无法发布|couldn.t be (shared|posted)|couldn.t upload|did not upload|went wrong|nothing to retry|until you confirm/i;

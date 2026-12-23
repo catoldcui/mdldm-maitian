@@ -3,7 +3,7 @@ import { evaluate, withTab, sleep, click } from './driver.mjs';
 import { SITE } from './site.mjs';
 import { timezone } from './timezone.mjs';
 import { parseDate, PAGE_ZONE, pageWall } from './when.mjs';
-import { igFind, igHead, igUrl, IG_USER, IG_SHARE, IG_SCHEDULE, IG_DONE, IG_FAIL } from './instagram-web.mjs';
+import { igFind, igHead, igUrl, IG_USER, IG_TIME, IG_SHARE, IG_SCHEDULE, IG_DONE, IG_FAIL } from './instagram-web.mjs';
 import { ytList, ytSame, ytCheckSchedule, ytDraft, ytSettled, ytTimed, YT_SCHEDULE, YT_FORM, YT_BUTTONS, YT_MODALS, YT_SCHEDULE_BTN, YT_PUBLISH_BTN } from './youtube-studio.mjs';
 
 const firstLine = (t) => t.split('\n')[0].trim();
@@ -167,7 +167,7 @@ export async function igSubmit(tabId, caption, scheduleIso, onClick) {
   const labels = scheduleIso ? IG_SCHEDULE : IG_SHARE, want = labels[0];
   if (scheduleIso) {
     const w = pageWall(Date.parse(scheduleIso), await evaluate(tabId, PAGE_ZONE), timezone()), exp = `${w.y}-${w.m}-${w.d} ${w.hh}:${w.mm}`;
-    const got = await evaluate(tabId, `(()=>{const t=${DLG};const m=t.match(/(\\d{4})年(\\d{1,2})月(\\d{1,2})日/);const h=document.querySelector('[role=dialog] input[aria-label=Hours]'),mi=document.querySelector('[role=dialog] input[aria-label=Minutes]');return (m?[+m[1],+m[2],+m[3]].join('-'):'')+' '+(h?+h.getAttribute('aria-valuenow'):'')+':'+(mi?+mi.getAttribute('aria-valuenow'):'')})()`);
+    const got = await evaluate(tabId, IG_TIME);
     if (got !== exp) return { ok: false, reason: `Instagram 定时不对：页面是 ${got}，应该是 ${exp}` };
   }
   const BTNS = `[...document.querySelectorAll('[role=dialog] div, [role=dialog] button')].filter(e=>e.childElementCount===0&&e.getClientRects().length&&${JSON.stringify(labels)}.includes(e.innerText.trim()))`, BTN = `${BTNS}.at(-1)`;

@@ -1,6 +1,6 @@
 import { evaluate, setFiles, sleep, waitFor, typeLines, click, send } from '../cdp.js';
-import { PAGE_ZONE, pageWall } from '../../../src/when.mjs';
-import { igFind, igUrl, IG_CREATE, IG_CREATE_MENU } from '../../../src/instagram-web.mjs';
+import { PAGE_ZONE, dateLike, pageWall } from '../../../src/when.mjs';
+import { igFind, igUrl, IG_AMPM, IG_CREATE, IG_CREATE_MENU, IG_DATE_BTN, IG_TIME } from '../../../src/instagram-web.mjs';
 
 // Instagram 网页版：创建 → 帖子（新版没有这一步）→ 选视频 → 比例「原版」→ 封面 → 配文 → （定时）→ 你点「分享」。
 // 网页上传的视频一律按 Reels 发；前端上限 20 分钟、1GB（PolarisCreationConstants）。
@@ -36,19 +36,19 @@ const PATCH = `(async()=>{
   return 'patched';
 })()`;
 
-// 定时：「定时发布内容」开关 → 日期（月历，按浏览器时区）→ 时、分两个输入框（24 小时制）。
-// 打开开关后右上角「分享」会变成「预设发布时间」，仍由你来点。
-const SCHED_LABEL = anyText(L('定时发布内容', 'Schedule this post', 'Schedule post'));
+// 定时：「定时发布内容 / Schedule content」开关 → 日期（月历，按浏览器时区）→ 时、分两个输入框（浏览器是英文时 12 小时制，多一格 AM PM）。
+// 打开开关后右上角「分享」会变成「预设发布时间 / Schedule」，仍由你来点。英文界面照网页自己的代码写的，没在真实页面试过（2026-12-23）
+const SCHED_LABEL = anyText(L('定时发布内容', 'Schedule content', 'Schedule this post', 'Schedule post'));
 const SWITCH = `(()=>{let c=${SCHED_LABEL};for(let i=0;i<4&&c;i++){c=c.parentElement;const b=c&&c.querySelector('input[role=switch],input[type=checkbox]');if(b)return b}return null})()`;
 const HOURS = `document.querySelector('[role=dialog] input[aria-label=Hours]')`;
 const MINUTES = `document.querySelector('[role=dialog] input[aria-label=Minutes]')`;
 const CAL = `[...document.querySelectorAll('[role=dialog]')].find(d=>d.querySelector('[role=grid]'))`;
 
-// 时、分是 role=spinbutton：值在 aria-valuenow，不认 insertText，要逐个按数字键
-async function typeDigits(T, expr, digits) {
+// 时、分（12 小时制还有上下午）是 role=spinbutton：值在 aria-valuenow，不认 insertText，要逐个按键
+async function typeKeys(T, expr, keys) {
   await realClick(T, expr, '时间');
-  for (const k of digits) {
-    const base = { key: k, code: 'Digit' + k, windowsVirtualKeyCode: 48 + +k, nativeVirtualKeyCode: 48 + +k };
+  for (const k of keys) {
+    const vk = k.toUpperCase().charCodeAt(0), base = { key: k, code: (/\d/.test(k) ? 'Digit' : 'Key') + k.toUpperCase(), windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
     await send(T, 'Input.dispatchKeyEvent', { type: 'keyDown', ...base, text: k });
     await send(T, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base });
     await sleep(120);
@@ -64,13 +64,12 @@ async function schedule(ctx) {
   if (!await waitFor(T, `!!${HOURS}`, 8000)) { ctx.fail('打开定时后没出现时间输入框，请手动设置'); return; }
 
   // 日期：打开月历，翻到目标月份，点那一天（月历里前后会带上个月、下个月的几天，从本月 1 号开始找）
-  const DATE_BTN = `[...document.querySelectorAll('[role=dialog] *')].filter(e=>e.childElementCount===0&&/^\\d{4}年\\d{1,2}月\\d{1,2}日|^[A-Z][a-z]+day, /.test(e.textContent.trim())).at(-1)`;
-  await realClick(T, DATE_BTN, '日期');
+  await realClick(T, IG_DATE_BTN, '日期');
   if (!await waitFor(T, `!!${CAL}`, 5000)) { ctx.fail('日历没打开，请手动选日期'); return; }
-  const want = `${s.y}年${s.m}月`;
+  const want = [`${s.y}年${s.m}月`, dateLike('January 1, 2026', { ...s, d: 1 }).replace(' 1,', '')];   // 「December 2026」
   for (let i = 0; i < 13; i++) {
-    const head = await evaluate(T, `(${CAL}.innerText.match(/\\d{4}年\\d{1,2}月/)||[''])[0]`);
-    if (head === want) break;
+    const head = await evaluate(T, `(${CAL}.innerText.match(/\\d{4}年\\d{1,2}月|[A-Z][a-z]+ \\d{4}/)||[''])[0]`);
+    if (want.includes(head)) break;
     await realClick(T, `document.querySelector('button[aria-label="Next month"], button[aria-label="下个月"]')`, '下个月');
   }
   const DAY = `(()=>{const c=[...${CAL}.querySelectorAll('[role=gridcell]')];const s=c.findIndex(e=>e.innerText.trim()==='1');return c.slice(s).find(e=>e.innerText.trim()==='${s.d}'&&e.getAttribute('aria-disabled')!=='true')||null})()`;
@@ -78,15 +77,17 @@ async function schedule(ctx) {
   await sleep(800);
 
   const p2 = (n) => String(n).padStart(2, '0');
-  await typeDigits(T, HOURS, p2(s.hh));
-  await typeDigits(T, MINUTES, p2(s.mm));
+  // 12 小时制：小时不补 0（页面会把「01」接在原来的 1 后面当成 11），再在「AM PM」那格按 a 或 p
+  const half = await evaluate(T, `!!${IG_AMPM}`);
+  await typeKeys(T, HOURS, half ? String(s.hh % 12 || 12) : p2(s.hh));
+  await typeKeys(T, MINUTES, p2(s.mm));
+  if (half) await typeKeys(T, IG_AMPM, s.hh < 12 ? 'a' : 'p');
   await click(T, SCHED_LABEL);   // 让输入框失焦
   await sleep(600);
 
-  const got = await evaluate(T, `(()=>{const t=${DLG}[0].innerText;const m=t.match(/(\\d{4})年(\\d{1,2})月(\\d{1,2})日/);return {d:m?[+m[1],+m[2],+m[3]].join('-'):'',h:${HOURS}.getAttribute('aria-valuenow'),mi:${MINUTES}.getAttribute('aria-valuenow')}})()`);
-  const ok = got.d === `${s.y}-${s.m}-${s.d}` && +got.h === s.hh && +got.mi === s.mm;
-  if (ok) ctx.log(`定时发布：${s.text}（右上角按钮已变成「预设发布时间」）`);
-  else ctx.fail(`定时没设对：页面上是 ${got.d} ${got.h}:${got.mi}，应为 ${s.text}`);
+  const got = await evaluate(T, IG_TIME);
+  if (got === `${s.y}-${s.m}-${s.d} ${s.hh}:${s.mm}`) ctx.log(`定时发布：${s.text}（右上角按钮已变成「预设发布时间 / Schedule」）`);
+  else ctx.fail(`定时没设对：页面上是 ${got}，应为 ${s.text}`);
 }
 
 export default {

@@ -106,24 +106,48 @@ for (const [name, after, why] of [['点完页面上没有', 'none', /没看到�
 
 // ---------- 填写（引擎的适配器） ----------
 // 每个能点的东西占一个格子，鼠标按下时看落在谁身上；首页开着「Turn on Notifications」时，不管点哪都落在它上面
-async function fill(lang) {
+// 定时面板按 Instagram 网页自己的代码仿的：点开关才有；时间格一次按一个键，能接在原来的数后面就接，接不上就从这一位重来
+function panel(en, start, node) {
+  const v = { on: false, cal: false, view: { y: start.y, m: start.m }, ...start }, MON = 'January February March April May June July August September October November December'.split(' ');
+  let focus = '', editing = '';
+  const spin = (name, get) => node('', { press: () => { focus = name; editing = ''; }, getAttribute: () => String(get()) });
+  const day = (text, y, m, d) => node(text, { getAttribute: () => null, press: () => { Object.assign(v, { y, m, d, cal: false }); } });
+  const sw = Object.defineProperty(node('', { press: () => { v.on = !v.on; } }), 'checked', { get: () => v.on });
+  const label = node(en ? 'Schedule content' : '定时发布内容', { querySelector: () => sw }), date = node('', { press: () => { v.cal = true; } });
+  Object.defineProperty(date, 'textContent', { get: () => en ? `Fri, ${MON[v.m - 1].slice(0, 3)} ${v.d}, ${v.y}` : `${v.y}年${v.m}月${v.d}日周五` });
+  const next = node('', { press: () => { v.view = v.view.m === 12 ? { y: v.view.y + 1, m: 1 } : { y: v.view.y, m: v.view.m + 1 }; } });
+  const hours = spin('h', () => en ? v.hh % 12 || 12 : v.hh), minutes = spin('m', () => v.mm), ampm = spin('ap', () => v.hh >= 12 ? 1 : 0), days = [];
+  const grid = () => { const { y, m } = v.view; return days.length && days.key === `${y}-${m}` ? days : (days.splice(0, 99, day('30', y, m - 1, 30), ...Array.from({ length: 28 }, (_, i) => day(String(i + 1), y, m, i + 1))), days.key = `${y}-${m}`, days); };
+  const step = (cur, k, lo, hi) => { const a = +k, j = cur * 10 + a; if (Number.isNaN(a) || a > hi) return null; if (editing === focus && j <= hi) return j >= lo ? j : null; return a >= lo ? a : null; };
+  const key = (k) => {
+    if (focus === 'ap') { if (k === 'a' && v.hh >= 12) v.hh -= 12; if (k === 'p' && v.hh < 12) v.hh += 12; return; }
+    if (focus === 'm') { const n = step(v.mm, k, 0, 59); if (n !== null) v.mm = n; }
+    if (focus === 'h' && !en) { const n = step(v.hh, k, 0, 23); if (n !== null) v.hh = n; }
+    if (focus === 'h' && en) { const n = step(v.hh % 12 || 12, k, 1, 12); if (n !== null) v.hh = v.hh >= 12 ? (n === 12 ? 12 : n + 12) : n % 12; }
+    editing = focus;
+  };
+  return { v, label, sw, date, next, hours, minutes, ampm, key, press: () => [label, sw, ...(v.cal ? [next, ...grid()] : [date, hours, minutes, ampm])],
+    dialog: () => ({ innerText: en ? `${MON[v.view.m - 1]} ${v.view.y}` : `${v.view.y}年${v.view.m}月`, querySelector: () => ({}), querySelectorAll: grid }) };
+}
+async function fill(lang, { at: when, zone, start } = {}) {
   const en = lang === 'en', at = { path: '/', step: 'none', expanded: false, menu: false, nux: false, cover: '' }, hits = [], errs = [], notes = [];
-  let n = 0, capText = ''; const node = (text, o = {}) => { const r = { x: o.x ?? 500, y: ++n * 10, width: 8, height: 8 }; return { nodeValue: text, innerText: text, childElementCount: 0, getClientRects: () => [r], getBoundingClientRect: () => r, scrollIntoView() {}, focus() {}, get parentElement() { return this; }, press() {}, ...o }; };
+  let n = 0, capText = ''; const node = (text, o = {}) => { const r = { x: o.x ?? 500, y: ++n * 10, width: 8, height: 8 }; return { nodeValue: text, innerText: text, textContent: text,childElementCount: 0, getClientRects: () => [r], getBoundingClientRect: () => r, scrollIntoView() {}, focus() {}, get parentElement() { return this; }, press() {}, ...o }; };
   const W = en ? { next: 'Next', orig: 'Original', crop: 'Select crop', cover: 'Cover photo', title: 'New reel', share: 'Share', nux: 'Video posts are now reels', ok: 'OK' } : { next: '继续', orig: '原版', crop: '选择“裁剪”', cover: '封面照片', title: '新 Reels', share: '分享', nux: '视频帖现在会以 Reels 的形式分享', ok: '确定' };
   const open = () => { at.step = 'select'; }, icon = node('', { x: 24, press: () => { if (en) open(); else at.menu = true; } }), modal = () => en && at.path === '/';
   const post = node(en ? 'Post' : '帖子', { x: 60, press: () => { if (at.menu) { at.menu = false; open(); } } }), crop = node('', { press: () => { at.expanded = !at.expanded; } }), orig = node(W.orig, { press: () => { at.ratio = 'original'; } });
-  const next = node(W.next, { press: () => { at.step = at.step === 'crop' ? 'edit' : 'write'; } }), ok = node(W.ok, { press: () => { at.nux = false; } }), share = node(W.share, { press: () => hits.push('分享被点了') }), title = node(W.title), box = Object.defineProperty(node(''), 'innerText', { get: () => capText }), coverBox = {}, videoBox = {};
-  const texts = () => [...(at.menu ? [post] : []), ...(at.nux ? [ok] : []), ...(at.expanded ? [orig] : []), ...(['crop', 'edit'].includes(at.step) ? [next] : []), ...(at.step === 'write' ? [title, share] : [])];
+  const next = node(W.next, { press: () => { at.step = at.step === 'crop' ? 'edit' : 'write'; } }), ok = node(W.ok, { press: () => { at.nux = false; } }), share = node(W.share, { press: () => hits.push('分享被点了') }), title = node(W.title), box = Object.defineProperty(node(''), 'innerText', { get: () => capText }), coverBox = {}, videoBox = {}, pan = when ? panel(en, start, node) : null;
+  const texts = () => [...(at.menu ? [post] : []), ...(at.nux ? [ok] : []), ...(at.expanded ? [orig] : []), ...(['crop', 'edit'].includes(at.step) ? [next] : []), ...(at.step === 'write' ? [title, share, ...(pan ? [pan.label] : [])] : [])];
   const dlg = () => [modal() ? 'Turn on Notifications\nTurn On\nNot Now' : '', at.nux ? W.nux : '', at.step === 'edit' ? W.cover : '', at.step === 'write' ? W.title : ''].filter(Boolean);
-  const one = (q) => q.includes('accept*=video') ? (at.step === 'select' ? videoBox : null) : q.includes('image/jpeg') ? (at.step === 'edit' ? coverBox : null) : q.includes('contenteditable') ? (at.step === 'write' ? box : null) : q.includes('type=checkbox') ? { checked: true } : (() => { throw new Error(q); })();
-  const many = (q) => q === '[role=dialog]' ? dlg().map(t => ({ innerText: t })) : q.includes(en ? '"Post"' : '新帖子') ? [icon] : q.includes(W.crop) ? (at.step === 'crop' ? [crop] : []) : q.startsWith('svg') ? [] : (() => { throw new Error(q); })();
-  const ctx = vm.createContext({ NodeFilter: { SHOW_TEXT: 4 }, performance: { getEntriesByType: () => [] }, require: () => ({}), location: { get pathname() { return at.path; }, set href(v) { at.path = v; } },
+  const one = (q) => q.includes('accept*=video') ? (at.step === 'select' ? videoBox : null) : q.includes('image/jpeg') ? (at.step === 'edit' ? coverBox : null) : q.includes('contenteditable') ? (at.step === 'write' ? box : null) : q.includes('type=checkbox') ? { checked: true } : pan && q.includes('aria-label') ? (!pan.v.on ? null : q.includes('Hours') ? pan.hours : q.includes('Minutes') ? pan.minutes : q.includes('AM PM') ? (en ? pan.ampm : null) : q.includes('Next month') && pan.v.cal ? pan.next : null) : (() => { throw new Error(q); })();
+  const many = (q) => q === '[role=dialog]' ? [...dlg().map(t => ({ innerText: t, querySelector: () => null })), ...(pan && pan.v.cal ? [pan.dialog()] : [])] : pan && q === '[role=dialog] *' ? [title, ...(pan.v.on ? [pan.date] : [])] : q.includes(en ? '"Post"' : '新帖子') ? [icon] : q.includes(W.crop) ? (at.step === 'crop' ? [crop] : []) : q.startsWith('svg') ? [] : (() => { throw new Error(q); })();
+  const ctx = vm.createContext({ Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: zone }) }) }, NodeFilter: { SHOW_TEXT: 4 }, performance: { getEntriesByType: () => [] }, require: () => ({}), location: { get pathname() { return at.path; }, set href(v) { at.path = v; } },
     document: { body: {}, querySelector: one, querySelectorAll: many, createTreeWalker: () => { const l = texts(); return { nextNode: () => l.shift() || null }; } } });
   const files = [], real = globalThis.setTimeout, now = Date.now; let skew = 0;
   globalThis.setTimeout = (fn, ms = 0) => { skew += ms; return real(fn, 0); }; Date.now = () => now() + skew;
   globalThis.chrome = { runtime: {}, debugger: { onDetach: { addListener() {} }, async attach() {}, async detach() {}, async sendCommand(_t, m, p) {
     if (m === 'Input.insertText') capText += p.text;
-    if (m === 'Input.dispatchMouseEvent' && p.type === 'mousePressed') { if (modal()) hits.push('点到了通知询问'); else [icon, post, crop, orig, next, ok, share].find(e => { const r = e.getBoundingClientRect(); return p.x > r.x && p.x < r.x + 8 && p.y > r.y && p.y < r.y + 8; })?.press(); }
+    if (m === 'Input.dispatchKeyEvent' && p.type === 'keyDown' && pan) pan.key(p.text);
+    if (m === 'Input.dispatchMouseEvent' && p.type === 'mousePressed') { if (modal()) hits.push('点到了通知询问'); else [icon, post, crop, orig, next, ok, share, ...(pan ? pan.press() : [])].find(e => { const r = e.getBoundingClientRect(); return p.x > r.x && p.x < r.x + 8 && p.y > r.y && p.y < r.y + 8; })?.press(); }
     if (m === 'DOM.setFileInputFiles') { files.push(p.files[0]); if (p.objectId === 'video') { at.step = 'crop'; at.nux = true; } }
     if (m !== 'Runtime.evaluate') return {};
     const v = await vm.runInContext(p.expression, ctx); return p.returnByValue ? { result: { value: v } } : { result: { objectId: v === videoBox ? 'video' : v === coverBox ? 'cover' : undefined } };
@@ -131,12 +155,22 @@ async function fill(lang) {
   try {
     const { default: ig } = await import('../engine/lib/platforms/instagram.js');
     assert.equal(vm.runInContext(ig.ready, ctx), true, '认得出登录好的首页');
-    await ig.fill({ tabId: 1, p: { caption: TEXT }, video: '/v.mp4', cover: (k) => k === 'ig' ? '/c.jpg' : null, log() {}, note: (m) => notes.push(m), fail: (m) => errs.push(m) });
+    await ig.fill({ tabId: 1, ...(when ? { schedule: true, scheduleAt: Date.parse(when), timezone: zone } : {}), p: { caption: TEXT }, video: '/v.mp4', cover: (k) => k === 'ig' ? '/c.jpg' : null, log() {}, note: (m) => notes.push(m), fail: (m) => errs.push(m) });
   } finally { globalThis.setTimeout = real; Date.now = now; }
-  return { at, hits, errs, files, capText };
+  return { at, hits, errs, files, capText, v: pan && pan.v };
 }
 for (const lang of ['en', 'zh']) test(`填写 · ${lang === 'en' ? '新版英文界面：没有菜单，首页有通知询问，不点它' : '中文界面：菜单里选「帖子」，和原来一样'}`, async () => {
   const r = await fill(lang);
   assert.deepEqual(r.errs, []); assert.deepEqual(r.hits, [], '没碰通知询问，也没点分享'); assert.deepEqual(r.files, ['/v.mp4', '/c.jpg']); assert.equal(r.capText, TEXT);
   assert.equal(r.at.path, lang === 'en' ? '/explore/' : '/'); assert.equal(r.at.step, 'write'); assert.equal(r.at.ratio, 'original'); assert.equal(r.at.nux, false);
+});
+
+// 面板打开时停在 start；at 是要定的时间点，want 是页面上该成的样子（按浏览器时区）
+const LA = 'America/Los_Angeles', start = { y: 2026, m: 12, d: 24, hh: 13, mm: 30 };
+for (const [lang, name, at, want, zone = LA] of [
+  ['en', '晚上六点', '2026-12-25T18:00:00-08:00', '2026-12-25 18:0'], ['en', '半夜十二点零五分', '2026-12-26T00:05:00-08:00', '2026-12-26 0:5'], ['en', '一点（原来就是 1，补 0 会变成 11）', '2026-12-25T01:00:00-08:00', '2026-12-25 1:0'],
+  ['en', '中午，跨到明年一月', '2027-01-08T12:30:00-08:00', '2027-1-8 12:30'], ['en', '浏览器在另一个时区', '2026-12-25T18:00:00-08:00', '2026-12-26 10:0', 'Asia/Shanghai'], ['zh', '晚上六点，跨到明年一月', '2027-01-08T18:05:00-08:00', '2027-1-8 18:5'],
+]) test(`定时 · ${lang === 'en' ? '英文界面，12 小时制' : '中文界面，24 小时制'}：${name}`, async () => {
+  const r = await fill(lang, { at, zone, start });
+  assert.deepEqual(r.errs, []); assert.deepEqual(r.hits, [], '没点分享'); assert.equal(`${r.v.y}-${r.v.m}-${r.v.d} ${r.v.hh}:${r.v.mm}`, want);
 });
