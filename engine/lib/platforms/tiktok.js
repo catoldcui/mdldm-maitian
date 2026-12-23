@@ -3,7 +3,9 @@ import { wallTime } from '../../../src/when.mjs';
 import { TT_SCHEDULE, ttZone, ttCheckSchedule, ttList, ttSame } from '../../../src/tiktok-studio.mjs';
 
 // TikTok Studio 网页上传：选视频 → 文案 →（定时）→（内容披露）→ 停下，由你点 Post / Schedule。这里没有任何自动点发布的代码。
-// data-e2e 和 class 来自 TikTok 公开的前端脚本（2026-12-22）。真实页面上只核对过上传框；选了视频之后的表单都还没核对。
+// data-e2e 和 class 来自 TikTok 公开的前端脚本（2026-12-22）。
+// 真实页面核对过（2026-12-23，英文界面）：上传框、文案框、上传完成状态、定时单选、第一次用定时的说明弹窗。
+// 还没核对：定时面板里的日期和时间、内容披露打开后的两个选项。
 const BOX = `document.querySelector('[data-e2e=caption_container] [contenteditable=true]')`;
 const STATUS = `document.querySelector('[data-e2e=upload_status_container]')`;
 const RADIO = `document.querySelector('[data-e2e=schedule_container] input[name=postSchedule][value=schedule]')`;
@@ -82,7 +84,11 @@ async function schedule(ctx) {
   if (await evaluate(T, `${RADIO}.disabled`)) { ctx.fail(`定时选项点不了（可见范围是仅自己可见时不能定时），${manual}`); return; }
   await evaluate(T, `(${RADIO}.click(), 1)`);
   // 第一次用定时，TikTok 会弹一个要你同意的说明：不替你点
-  if (!await waitFor(T, `!!document.querySelector('.scheduled-picker')`, 6000)) { ctx.fail(`定时面板没有打开。如果页面上弹出了要你同意的说明，请自己看完再决定；${manual}`); return; }
+  if (!await waitFor(T, `!!document.querySelector('.scheduled-picker')`, 6000)) {
+    const ask = await evaluate(T, `(()=>{const d=[...document.querySelectorAll('.common-modal[role=dialog]')].find(e=>e.getClientRects().length);return d?d.innerText.trim().split('\\n')[0]:''})()`);
+    ctx.fail(ask ? `TikTok 弹出了要你同意的说明「${ask}」，请自己看完再决定；${manual}` : `定时面板没有打开，${manual}`);
+    return;
+  }
   await sleep(500);
   const s = await evaluate(T, TT_SCHEDULE), z = ttZone(s, at, ctx.timezone);
   if (!s.kind || z.error) { ctx.fail(`${z.error || '认不出定时面板'}，${manual}`); return; }
@@ -94,12 +100,13 @@ async function schedule(ctx) {
     if (!await pickTime(T, s.kind, w)) { ctx.fail(`时间列表里选不到 ${w.hh}:${String(w.mm).padStart(2, '0')}（只能选 5 分钟的整数倍），${manual}`); return; }
     await sleep(600);
   }
-  await scheduleOk(ctx);
+  ctx.scheduled = await scheduleOk(ctx);
 }
 async function scheduleOk(ctx, quiet = false) {
   const r = ttCheckSchedule(await evaluate(ctx.tabId, TT_SCHEDULE), ctx.scheduleAt, ctx.timezone);
   if (!r.ok) ctx.fail(r.msg);
   else if (!quiet) { ctx.log(`定时发布：${r.msg}`); if (r.twice) ctx.note('这个时间落在夏令时拨回的那一小时，一天里会出现两次，请核对'); }
+  return r.ok;
 }
 
 async function disclose(ctx) {
@@ -142,7 +149,7 @@ export default {
   // 传完再核对一遍：上传过程中页面可能重置过表单
   async afterUpload(ctx) {
     await captionOk(ctx);
-    if (ctx.scheduleAt) await scheduleOk(ctx, true);
+    if (ctx.scheduled) await scheduleOk(ctx, true);   // 前面没设成的已经报过原因，不再用「没设」盖掉它
   },
 
   // 发布后回传链接：TikTok Studio 的作品列表

@@ -90,6 +90,7 @@ function fakePage({ kind = 'new', zone = LA, label = '', consent = false, priv =
     if (s === '[role=listbox]') return open === 'time' ? (h12 ? [hours, mins, mer] : [hours, mins]) : [];
     if (s.includes('timepicker-left')) return open === 'time' ? hours.opts : [];
     if (s.includes('timepicker-right')) return open === 'time' ? mins.opts : [];
+    if (s === '.common-modal[role=dialog]') return consent ? [el({ innerText: 'Allow your video to be saved for scheduled posting?\nWhen you schedule a video…\nCancel\nAllow', onclick() { posted++; } })] : [];
     throw new Error(`假页面不认识 ${s}`);
   };
   const one = (s) => s.startsWith('input[type=file]') ? file : s.includes('caption_container') ? (st.files ? box : null) : s.includes('postSchedule') ? radio : s === '.scheduled-picker' ? (picker ? sched : null) : s.includes('disclose_content') ? disc : s.includes('upload_status') ? null : null;
@@ -134,7 +135,9 @@ test('页面显示差 16 小时、日期被重置：都报错', async () => {
 });
 
 test('弹出要同意的说明、仅自己可见、时区对不上：不替用户点，停下说明', async () => {
-  page = fakePage({ consent: true }); assert.match((await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00')).fail.join(), /自己看完再决定/);
+  page = fakePage({ consent: true }); const r = await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00');
+  await tiktok.afterUpload(r.ctx);   // 传完再核对时，不能用「没设」盖掉真正的原因
+  assert.equal(r.fail.length, 1); assert.match(r.fail[0], /要你同意的说明「Allow your video to be saved for scheduled posting\?」.*自己看完再决定/); assert.equal(page.posted, 0);
   page = fakePage({ priv: true }); assert.match((await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00')).fail.join(), /不能定时/);
   page = fakePage({ label: 'GMT+3' }); assert.match((await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00')).fail.join(), /对不上/);
 });
