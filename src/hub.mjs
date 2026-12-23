@@ -27,6 +27,8 @@ import { validateProject } from './validate.mjs';
 import { STORE_URL, pluginInfo, pluginDir, engineLabel } from './plugin.mjs';
 import { xExisting, xSubmit, ytRows, ytSubmit, zszCourses, douyinTopics, igExisting, igSubmit, threadsExisting, threadsSubmit } from './checks.mjs';
 import { holdPublishLock } from './publish-lock.mjs';
+import { timezone } from './timezone.mjs';
+import { toIso, hasOffset, instants, wallTime, wallText } from './when.mjs';
 // 出错时附一次交流群和教程入口；每天最多一次，不刷屏（config.learnLinks = false 关掉）
 function helpTip() {
   if (!learnOn(config)) return '';
@@ -41,7 +43,11 @@ const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : nu
 const ZSZ_LEAD = 30;   // 知识站建课提前量（分钟）：上传 + 转码约 10 分钟
 const strip = (s) => String(s || '').replace(/ *\d+%/, '');
 const mapState = (s) => s === '待你发布' || s === '已填写' ? 'filled' : s === '异常' || s === '上传超时' ? 'failed' : s === '未登录' ? 'not_logged_in' : s === '已停止' ? 'stopped' : s === '跳过' ? 'skipped' : 'running';
-const loadProject = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'publish.json'), 'utf8'));
+const loadProject = (dir) => {
+  const pj = JSON.parse(fs.readFileSync(path.join(dir, 'publish.json'), 'utf8'));
+  if (pj.schedule) pj.schedule = toIso(pj.schedule, timezone());   // 没写时区的按 config.timezone 解释
+  return pj;
+};
 // 平台回传的发布时间：数字是毫秒/秒时间戳，字符串是「2026-11-19 09:00」或「2026年11月19日 09:00」
 function bjTime(v) {
   if (v === null || v === undefined || v === '') return '';
@@ -223,7 +229,7 @@ async function run() {
     const rows = r.value;
     todo = todo.filter(i => i !== 'youtube');
     const url = (rows[0].match(/https:\S+/) || [])[0];
-    if (rows.length === 1 && /已安排|定时|首播|公开/.test(rows[0]) && !/草稿|待处理/.test(rows[0])) setTask(ep.id, 'youtube', /已安排|定时|首播/.test(rows[0]) ? 'scheduled' : 'published', rows[0].replace(/ https:\S+/, ''), { url });
+    if (rows.length === 1 && /已安排|定时|首播|公开/.test(rows[0]) && !/草稿|待处理|不公开|私享/.test(rows[0])) setTask(ep.id, 'youtube', /已安排|定时|首播/.test(rows[0]) ? 'scheduled' : 'published', rows[0].replace(/ https:\S+/, ''), { url });
     else { setTask(ep.id, 'youtube', 'awaiting_user', `Studio 里已有 ${rows.length} 条同标题视频：${rows.join('；')}`); await notify(`⚠️ ${ep.name}\nYouTube Studio 里已有同标题视频（${rows.join('；')}），没有再上传，请先处理`); }
   } }
   if (todo.includes('instagram')) { const r = await lookupExisting(ep, 'instagram', () => igExisting(pj.platforms.instagram.caption, pj.schedule)); if (!r.ok) todo = todo.filter(i => i !== 'instagram'); else if (r.value) { const e = r.value; setTask(ep.id, 'instagram', e.count > 1 ? 'awaiting_user' : e.state, e.detail, { url: e.url }); todo = todo.filter(i => i !== 'instagram'); console.log('Instagram 上已经有这一期，跳过'); if (e.count > 1) await notify(`⚠️ ${ep.name}\nInstagram ${e.detail}，请去定时内容里删掉多余的`); } }
@@ -324,10 +330,12 @@ async function sync(ep, ids, quiet = false) {
     // 平台实际记录的定时和计划不一致就报警（视频号第 36 期 15:00、第 37 期 22:00、第 4 期 20:00 都被改过）
     if (state === 'scheduled' && pj.schedule && v.time) {
       let t = typeof v.time === 'number' ? v.time : NaN;
-      const m = typeof v.time === 'string' && v.time.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2}):(\d{2})/);
-      if (m) t = Date.parse(`${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}T${m[4].padStart(2, '0')}:${m[5]}:00+08:00`);
+      // 带偏移的是完整时间点，直接用；没带的是国内平台页面上的北京时间
+      const m = typeof v.time === 'string' && !hasOffset(v.time) && v.time.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2}):(\d{2})/);
+      if (typeof v.time === 'string' && hasOffset(v.time)) t = Date.parse(v.time);
+      if (m) t = instants({ y: +m[1], m: +m[2], d: +m[3], hh: +m[4], mm: +m[5] }, 'Asia/Shanghai')[0];
       if (t && Math.abs(t - Date.parse(pj.schedule)) > 60000 && Date.now() - (+getMeta(`timewarn:${ep.id}:${id}`) || 0) > 60 * 60000 && (setMeta(`timewarn:${ep.id}:${id}`, Date.now()), true)) {
-        await notify(`⚠️ ${ep.name}\n${NAMES[id]}平台上记录的定时是 ${new Date(t + 8 * 3600e3).toISOString().slice(0, 16).replace('T', ' ')}，计划是 ${pj.schedule.slice(0, 16).replace('T', ' ')}，请去作品管理改`);
+        await notify(`⚠️ ${ep.name}\n${NAMES[id]}平台上记录的定时是 ${wallText(wallTime(t, timezone()))}，计划是 ${wallText(wallTime(Date.parse(pj.schedule), timezone()))}（${timezone()}），请去作品管理改`);
       }
     }
   }

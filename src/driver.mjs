@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { config } from './feishu.mjs';
 import * as bridge from './bridge.mjs';
 import { pluginDir, engineLabel } from './plugin.mjs';
+import { timezone } from './timezone.mjs';
 
 export const mode = (process.env.HUB_DRIVER || config.driver || 'direct');
 export const sleep = bridge.sleep;
@@ -46,7 +47,7 @@ export async function runBatch(project, batch, onState, onStall) {
     const gone = missing.map(id => ({ id, status: '异常', logs: [{ kind: 'err', msg: tooOld(id) }] }));
     gone.forEach(onState);
     if (!ok.length) return gone;
-    const states = await pub.run(project, { rootPath: config.rootPath, platforms: ok, onChange: (st) => onState(st), shouldStop: () => false });
+    const states = await pub.run(project, { rootPath: config.rootPath, timezone: timezone(), platforms: ok, onChange: (st) => onState(st), shouldStop: () => false });
     return [...Object.values(states), ...gone];
   }
   const r = await bridge.panel('startRaw', [project, batch, config.rootPath]);

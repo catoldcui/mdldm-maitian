@@ -2,7 +2,7 @@
 // 用法：node src/make-publish.mjs <发布素材.md> <工程目录> [--require 账号名标签] [--schedule "2026-11-05 18:00"]
 //
 // md 约定（发布 skill 的模板，见麦田仓库 skills/maitian-publish）：
-//   头部：「> 序号：31」「> 定时发布：2026-11-05 18:00」
+//   头部：「> 序号：31」「> 定时发布：2026-11-05 18:00」（按 config.timezone 解释，默认本机时区）
 //   ## 三、B站       **标题：** / **简介：** / **标签：**（#标签 空格分隔；封面只要 16:9，没有就警告，不退回 4:3）
 //   ## 四、小红书     **标题：** / **正文：**（正文最后一行是 #话题）
 //   ## 五、抖音       **标题：** / **正文：**
@@ -20,6 +20,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { pathToFileURL } from 'node:url';
 import { pluginDir } from './plugin.mjs';
+import { timezone } from './timezone.mjs';
+import { toIso } from './when.mjs';
 // 字段规则来自填写引擎（默认是本仓库 engine/ 里那份）
 const { validate } = await import(pathToFileURL(join(pluginDir(), 'lib', 'bundle.js')).href);
 
@@ -63,7 +65,8 @@ const title = (md.match(/^# (.+)$/m) || [])[1] || basename(dir);
 const episode = +(header('序号') || 0) || undefined;
 
 let schedule = scheduleArg || header('定时发布');
-if (schedule && !/T/.test(schedule)) schedule = schedule.trim().replace(' ', 'T') + ':00+08:00';
+// 没写时区的按 config.timezone（默认本机时区）解释；要指定就写全：2026-11-05T18:00:00-08:00
+if (schedule) try { schedule = toIso(schedule, timezone()); } catch (e) { console.error(`❌ ${e.message}`); process.exit(1); }
 
 // 工程目录里的文件
 const files = [];

@@ -2,6 +2,7 @@
 // 只填写、不发布；最后的「发布」由人点。
 import { validate, PLATFORMS } from './bundle.js';
 import { bjTime } from './platforms/common.js';
+import { localZone } from '../../src/when.mjs';
 import { waitFor, evaluate, detach, sleep } from './cdp.js';
 import bilibili from './platforms/bilibili.js';
 import xhs from './platforms/xhs.js';
@@ -124,7 +125,7 @@ export async function preflight(ids, { windowId, keepTabs = true } = {}) {
 
 /**
  * 跑一次分发。在扩展后台（service worker）里运行，关掉面板也不受影响。
- * opts: { rootPath: NAS 根目录绝对路径, platforms: [id], windowId, onChange(state), shouldStop() }
+ * opts: { rootPath: NAS 根目录绝对路径, platforms: [id], windowId, timezone: 读不到页面时区时用的 IANA 时区名, onChange(state), shouldStop() }
  */
 export async function run(project, opts) {
   const b = project.data;
@@ -156,6 +157,8 @@ export async function run(project, opts) {
       cover: (k) => ((p.covers || []).includes(k) && b.covers[k]) ? abs(b.covers[k]) : null,
       log: st.log, note: st.note, fail: st.fail,
       schedule: b.schedule ? bjTime(b.schedule) : null,    // 北京时间各字段；null = 立即发布
+      scheduleAt: b.schedule ? Date.parse(b.schedule) : null,   // 同一个时间点（毫秒），给按页面时区换算的平台用（YouTube、TikTok）
+      timezone: opts.timezone || localZone(),
       withFocus: (fn) => withFocus(ctx.tabId, fn),          // 后台做不成的步骤，短暂切到前台
     };
     try {
