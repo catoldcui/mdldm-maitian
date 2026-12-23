@@ -22,7 +22,7 @@ let tab = '';
 const WATCH = /^https:\/\/(www\.youtube\.com\/watch\?v=|www\.tiktok\.com\/@\w+\/video\/)/;
 export const withTab = async (url, fn) => {
   if (!WATCH.test(url)) return fn(url.includes('youtube') ? 'yt-list' : 'tt-list');
-  update(s => { s.calls.push(`watch ${url}`); s.watch = { ...s.watch, expanded: false, box: '', dialogs: s.watch?.fixedDialogs || [] }; });
+  update(s => { s.calls.push(`watch ${url}`); s.watch = { ...s.watch, expanded: false, box: s.watch?.draft || '', dialogs: s.watch?.fixedDialogs || [] }; });
   if (load().watch.openError) throw new Error(load().watch.openError);
   return fn(url.includes('youtube') ? 'yt-watch' : 'tt-watch');
 };
@@ -39,6 +39,7 @@ function sendComment() {
     if (w.after === 'show') s.watch.comments = [{ me: true, text: w.box, link }, ...w.comments];
     if (w.after === 'dialog') s.watch.dialogs = ['Something went wrong'];
   });
+  if (load().watch.killed) process.exit(9);
   if (load().watch.sendThrows) throw new Error('页面断开');
 }
 function watchDom(yt) {

@@ -54,7 +54,7 @@ node src/validate.mjs <工程目录>
 
 时间一律按时间点比，不比字符串。定时没写时区的按 `config.timezone`（`src/timezone.mjs`）解释；国内平台填北京时间（`ctx.schedule`），YouTube 和 TikTok 按页面显示的时区换算、X 和 Instagram 按浏览器时区换算（`ctx.scheduleAt`）。换算只用 `src/when.mjs`。
 
-平台 id：`bilibili`、`douyin`、`xhs`、`channels`、`youtube`、`x`、`instagram`、`threads`、`tiktok`，自有站点是 `zsz`。`config.auto` 里的平台回读核对后自动提交一次；`config.manual`（国内四家）填完停在 `awaiting_user`，最后一下留给人点。用户说了先不发布时，在 `publish.json` 整期或单个平台写 `publish:false`，或用 `hub run --no-publish`，自动平台也停在 `awaiting_user`；要发再用 `hub submit`。YouTube、TikTok 点发布前会在 `meta` 里记 `clicked:<期>:<平台>`，没确认上就不再点，`hub mark` 或 `hub sync` 查到了才清掉。`config.batches` 控制上传批次，一次传太多会抢带宽。账号作品流量（`account-*.mjs`、`hub metrics-accounts`）和发布工程是两套数据，采集不会创建待发布任务。B 站副号只在 `bilibiliAccounts` 里，不参与发布。
+平台 id：`bilibili`、`douyin`、`xhs`、`channels`、`youtube`、`x`、`instagram`、`threads`、`tiktok`，自有站点是 `zsz`。`config.auto` 里的平台回读核对后自动提交一次；`config.manual`（国内四家）填完停在 `awaiting_user`，最后一下留给人点。用户说了先不发布时，在 `publish.json` 整期或单个平台写 `publish:false`，或用 `hub run --no-publish`，自动平台也停在 `awaiting_user`；要发再用 `hub submit`。YouTube、TikTok 点发布前会在 `meta` 里记 `clicked:<期>:<平台>`，没确认上就不再点，`hub mark` 或 `hub sync` 查到了才清掉。`publish.json` 写了 `comment.link` 的，YouTube、TikTok 视频公开后在自己视频下发一条评论（`src/comments.mjs`，写法和校验在 `src/comment-plan.mjs`），状态记在 `meta` 的 `comment:<平台>:<视频编号>`，不进 `tasks`；点过发送的不再点，`hub mark` 也不清它。`config.batches` 控制上传批次，一次传太多会抢带宽。账号作品流量（`account-*.mjs`、`hub metrics-accounts`）和发布工程是两套数据，采集不会创建待发布任务。B 站副号只在 `bilibiliAccounts` 里，不参与发布。
 
 可选扩展：`src/*.local.mjs` 被 gitignore。`examples/wechat/` 是公众号接入示例（非官方，页面里直接调后台接口、只建草稿）。只有 `config.batches` 含 `wechat` 时，`hub.mjs` / `web.mjs` 才会把它登记进平台列表。复制示例后用 `node src/hub.local.mjs` 代替 `hub.mjs`。
 

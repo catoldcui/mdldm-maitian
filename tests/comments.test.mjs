@@ -108,9 +108,10 @@ for (const site of EN) {
 
   // ---------- 对不上就停 ----------
   for (const [name, watch, why, wrote] of [
-    ['页面上的视频编号不对', { vid: '999' }, /不是这条视频/], ['页面显示的是另一条', { shown: '999' }, /不是这条视频/], ['登录的是别的账号', { mine: false }, /不是发这条视频的账号/],
+    ['页面上的视频编号不对', { vid: '999' }, /不是这条视频/], ['页面显示的是另一条', { shown: '999' }, /不是这条视频/], ['地址对、页面数据是另一条', { vid: '999', shown: S.id === 'youtube' ? 'abc' : '7100' }, /不是这条视频/],
+    ['登录的是别的账号', { mine: false }, /不是发这条视频的账号/], ['读不到登录的是谁', { mine: null }, /不是发这条视频的账号/],
     ['标题对不上', { title: 'Another video' }, /标题或文案/], ['评论关了', { off: 'Comments are turned off. Learn more' }, S.id === 'youtube' ? /Comments are turned off/ : /没找到评论框/],
-    ['开着没见过的弹窗', { fixedDialogs: ['Verify it is you'] }, /弹窗「Verify it is you」/], ['已有的评论没读出来', { count: 5 }, /没读出来/], ['有两个评论框', { boxes: 2 }, /评论框有 2 个/],
+    ['开着没见过的弹窗', { fixedDialogs: ['Verify it is you'] }, /弹窗「Verify it is you」/], ['已有的评论没读出来', { count: 5 }, /没读出来/], ['有两个评论框', { boxes: 2 }, /评论框有 2 个/], ['评论框里已经有字', { draft: 'half a sentence' }, /已经有字/],
     ['字没写全', { max: 9 }, /不一致/, true], ['发送按钮有两个', { sends: 2 }, /发送按钮有 2 个/, true], ['没有发送按钮', { sends: 0 }, /发送按钮有 0 个/, true], ['发送按钮点不了', { sendOff: true }, /点不了/, true],
     ['打字时跳到了别的视频', { typed: { vid: '999' } }, /不是这条视频/, true], ['打字时弹出了东西', { typed: { dialogs: ['Hold on'] } }, /弹窗「Hold on」/, true], ['页面打不开', { openError: '断网了' }, /断网了/],
     ...(S.id === 'tiktok' ? [['出现人机验证', { captcha: true }, /人机验证/]] : []),
@@ -142,12 +143,23 @@ for (const site of EN) {
     const f = now(t, site, { sendThrows: true }); f.run(); assert.equal(sent(f), 1); assert.equal(record(f).state, 'posted');
   });
 
+  test(`${site} · 点完那一刻中控断掉：之前已经记下了，再跑也不点第二次`, (t) => {
+    const f = now(t, site, { after: 'none', killed: true }); assert.equal(f.hub('run', 'ep').code, 9); assert.equal(sent(f), 1); assert.equal(record(f).state, 'clicked');
+    f.patch({ watch: {} }); f.hub('comment', 'ep'); assert.equal(sent(f), 1); assert.equal(record(f).state, 'clicked');
+  });
+
   test(`${site} · 发之前 publish.json 被改坏：不打开视频页，写明原因`, (t) => {
     const f = setup(t, site, { timed: false, plan: { comment: { link: 'ftp://example.com/a' } } }); f.run();
     assert.equal(opened(f), 0); assert.equal(sent(f), 0); assert.match(record(f).detail, /评论链接/); assert.equal(f.task().state, 'published');
     const r = f.hub('comment', 'ep'); assert.equal(r.code, 1); assert.match(r.out, /评论链接/);
   });
 }
+
+test('点过发送的，之后 publish.json 写坏了再跑：还是记着点过', (t) => {
+  const f = now(t, 'YouTube 英文', { after: 'none' }); f.run(); assert.equal(record(f).state, 'clicked');
+  f.project({ comment: { link: 'ftp://example.com/a' } }); f.hub('mark', 'ep', 'youtube', 'planned'); f.patch({ list: [] }); f.run();
+  assert.equal(f.state().clicks.filter(c => c === 'Publish').length, 2); assert.equal(sent(f), 1); assert.equal(record(f).state, 'clicked'); assert.match(record(f).detail, /评论链接/);
+});
 
 test('YouTube 把链接显示成截短的字：看它真正指向的地址', (t) => {
   const f = now(t, 'YouTube 英文', { comments: [{ me: true, text: 'x', shown: 'https://example.com/gu...', link: LINK }] }); f.run();
