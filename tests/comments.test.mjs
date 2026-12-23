@@ -84,7 +84,7 @@ for (const site of EN) {
 
   for (const [name, o] of [['整期', { plan: { comment, publish: false } }], ['单个平台', { plan: { comment }, platform: { publish: false } }]]) test(`${site} · ${name} publish:false：不发评论，删掉以后才发`, (t) => {
     const f = setup(t, site, { timed: false, ...o }); f.run(); assert.equal(f.task().state, 'awaiting_user');
-    assert.match(f.hub('comment', 'ep').out, /先不发布/); f.hub('submit', 'ep', f.id); f.patch(live(S)); assert.match(f.hub('comment', 'ep').out, /先不发布/);
+    assert.match(f.hub('comment', 'ep').out, /先不发布/); assert.match(f.hub('submit', 'ep', f.id).out, /已发布[\s\S]*评论：publish\.json 里还写着 publish:false，不会发/); f.patch(live(S)); assert.match(f.hub('comment', 'ep').out, /先不发布/);
     assert.equal(opened(f), 0); assert.equal(sent(f), 0); assert.equal(f.task().state, 'published');
     f.project({ publish: undefined, platforms: { [S.id]: { title: TEXT, caption: TEXT } } }); f.hub('comment', 'ep'); assert.equal(sent(f), 1);
   });
@@ -176,6 +176,14 @@ test('hub comment：--only 只管一家；没有这两家、没有这一期都�
   const r = f.hub('comment', 'ep', '--only', 'tiktok'); assert.match(r.out, /TikTok 评论：已发/); assert.doesNotMatch(r.out, /YouTube 评论/); assert.equal(sent(f), 1);
   assert.match(f.hub('comment', 'ep', '--only', 'xhs').out, /只有这两家/); assert.match(f.hub('comment', 'nope').out, /没有这一期/);
   f.patch({ watch: {} }); assert.match(f.hub('comment', 'ep').out, /YouTube 评论：已发[\s\S]*TikTok 评论：已发/); assert.equal(sent(f), 2, '两家各发一条');
+});
+
+test('hub submit 之后说清楚评论的情况；视频链接没拿到或认不出，不发', (t) => {
+  const manual = ['youtube'], submit = (o) => { const f = setup(t, 'YouTube 英文', { manual, ...o }); f.run(); return [f, f.hub('submit', 'ep', 'youtube').out]; };
+  assert.match(submit({ plan: { comment } })[1], /已定时[\s\S]*评论：等视频公开后再发.*hub comment ep/); assert.match(submit({ timed: false, plan: { comment } })[1], /已发布[\s\S]*评论：已发/);
+  const [f, out] = submit({ timed: false }); assert.doesNotMatch(out, /评论/);
+  f.project({ comment }); f.sql('UPDATE tasks SET url = NULL'); assert.match(f.hub('comment', 'ep').out, /还没拿到视频链接/);
+  f.sql("UPDATE tasks SET url = 'https://example.com/x'"); assert.match(f.hub('comment', 'ep').out, /认不出是哪条视频/); assert.equal(opened(f), 0);
 });
 
 // ---------- 守护进程 ----------

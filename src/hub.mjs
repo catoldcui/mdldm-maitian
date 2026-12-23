@@ -106,7 +106,8 @@ async function comment(ep, pj, id, { again = false } = {}) {
     const c = commentOf(pj, id);
     if (!c) return '没写评论链接，不发评论';
     if (saidNo(pj, id)) return 'publish.json 里还写着先不发布（publish:false），不发评论。视频已经公开、也想发评论的话，把它删掉再运行 hub comment';
-    if (!t || t.state !== 'published' || !key) return `视频还没确认公开（${t ? STATE_CN[t.state] || t.state : '没有记录'}），不发评论`;
+    if (!t || t.state !== 'published') return `视频还没确认公开（${t ? STATE_CN[t.state] || t.state : '没有记录'}），不发评论`;
+    if (!key) return t.url ? `视频链接「${t.url}」认不出是哪条视频，不发评论` : '还没拿到视频链接，不发评论';
     if (old && (old.state === 'posted' || !again)) return `${COMMENT_CN[old.state]}（${old.detail}）`;
     const p = pj.platforms[id];
     r = await postComment(id, { url: t.url, title: id === 'tiktok' ? p.caption : p.title, ...c }, { clicked: old?.state === 'clicked', onClick: () => save('clicked', '点了发送，还没来得及确认') });
@@ -139,6 +140,13 @@ async function commentCommand() {
 
 // 还等着发评论的：写了链接、没说先不发布、还没试过。写错了也算，发的时候会记下原因
 const wantsComment = (ep, pj, id) => { if (!pj.platforms[id] || saidNo(pj, id) || commentRecord(getTask(ep.id, id))) return false; try { return !!commentOf(pj, id); } catch { return true; } };
+
+// hub submit 之后附的一句：评论发了没有；没发的，什么时候发、为什么不发。没写链接就不说
+function commentNote(ep, pj, id) {
+  const old = commentRecord(getTask(ep.id, id)); if (old) return `评论：${COMMENT_CN[old.state]}（${old.detail}）`;
+  if (wantsComment(ep, pj, id)) return `评论：等视频公开后再发。守护进程开着会自动发；没开的话，公开后运行 hub comment ${ep.id}`;
+  try { return commentOf(pj, id) ? `评论：publish.json 里还写着 publish:false，不会发。要发就把它删掉，视频公开后运行 hub comment ${ep.id}` : ''; } catch (e) { return `评论：${e.message}`; }
+}
 
 // 守护进程：已经公开、拿到链接的，发一次。停下过的不再试
 async function dueComments(ep, due) {
@@ -258,9 +266,9 @@ async function submitOne() {
   if (cands.length !== 1) throw refuse(`专用 Chrome 里填好的 ${NAMES[id]} 发帖页有 ${cands.length} 个，要恰好 1 个才提交`);
   log(ep.id, id, 'manual-submit', `tab ${cands[0]}`);
   await after(ep, pj, id, { state: 'filled', tabId: cands[0] }, { asked: true });
-  const now = getTask(ep.id, id);
-  console.log(`${NAMES[id]}：${STATE_CN[now.state] || now.state}${now.detail ? `（${now.detail}）` : ''}`);
-  if (['scheduled', 'published'].includes(now.state)) await notify(`✅ ${ep.name}\n${NAMES[id]}（hub submit）：${STATE_CN[now.state]}${now.detail ? `，${now.detail}` : ''}`);
+  const now = getTask(ep.id, id), done = ['scheduled', 'published'].includes(now.state), note = done ? commentNote(ep, pj, id) : '';
+  console.log(`${NAMES[id]}：${STATE_CN[now.state] || now.state}${now.detail ? `（${now.detail}）` : ''}${note && `\n${note}`}`);
+  if (done) await notify(`✅ ${ep.name}\n${NAMES[id]}（hub submit）：${STATE_CN[now.state]}${now.detail ? `，${now.detail}` : ''}${note && `\n${note}`}`);
   await board({ site: false }).catch(() => {});
   } finally { held.release(); }
 }

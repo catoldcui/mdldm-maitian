@@ -83,7 +83,9 @@ async function settle(T, id, want) {
   }
   return { out: stop(!s || s.ids.some(x => !x) ? '视频页没读到' : !s.entry ? '没找到评论框，可能关了评论，也可能页面改版了' : '已有的评论没读出来，不知道有没有发过') };
 }
-// 再开一页看自己的评论在不在。shortcut: 只看第一屏的二十条左右；刚发的视频评论很少，够用。评论多到第一屏看不见自己的，会停在「没确认上」
+// 再开一页看自己的评论在不在。
+// shortcut: 发之前查重和发完确认都只看第一屏的二十条左右，刚公开的视频够用。评论很多时，发完看不见自己的会停在「没确认上」；
+// 发之前看不见你更早手动发的那条，会再发一条（麦田自己发过的记在 hub.db 里，不受影响）。真碰到了再往下翻页读
 export const lookAgain = (id, url, want) => drv.withTab(url, async (T) => { const { s, out } = await settle(T, id, want); return { s, found: !!s && hasLink(s.mine, want.link), why: out ? out.detail : '' }; }, { wait: 5000 });
 
 // 发一条。返回 { state, detail }：
