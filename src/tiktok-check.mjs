@@ -9,7 +9,7 @@ const flat = (s) => String(s || '').replace(/[\s\u200b\ufeff]+/g, '');
 const names = (rows) => rows.map(r => `${r.state} ${r.label}`.trim()).join('；');
 
 // 全部核对过才点一次 Post / Schedule，再去作品列表确认。点之前先调 onClick 记下「点过了」，之后不管结果如何都不再点。
-// 按钮和弹窗的结构在真实页面上只读核对过；点下去之后的样子没在真实页面上试过（2026-12-23）
+// 立即发布在真实页面上走通过一次：先显示审核中、仅自己可见，一两分钟后变成 Everyone（2026-12-23）。定时那条路点下去之后的样子没试过
 export async function ttSubmit(tabId, caption, scheduleIso, onClick) {
   const at = scheduleIso ? Date.parse(scheduleIso) : null, want = at ? 'Schedule' : 'Post', no = (m) => ({ ok: false, reason: `TikTok ${m}，没点` });
   // 查重要另开页面，先做；表单最后读，读完马上点

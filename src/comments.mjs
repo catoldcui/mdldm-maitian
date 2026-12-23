@@ -1,9 +1,10 @@
 // 视频公开后，用自己的账号在自己的视频下发一条带链接的评论（YouTube、TikTok）。
 //
-// 真实页面核对情况（2026-12-23，英文界面，只读，一个字没打、一条没发）：
+// 真实页面核对情况（2026-12-23，英文界面）：
 //   已核对：自己视频页上的账号、视频编号、是否公开；评论框和发送按钮的位置（点开占位框 / 评论面板就能看到，空着时按钮是灰的）；
-//          已有评论的作者、文字和链接；YouTube 关了评论的样子。
-//   未核对：打字之后按钮变亮、点发送、发完的样子、被平台拦下时弹什么。这几步对不上就停下写明原因。
+//          已有评论的作者、文字和链接；YouTube 关了评论的样子；两家打字之后按钮都会变亮。
+//   YouTube 真的发过一条，回页面看到了。TikTok 真的点过一次发送，评论没出现，也没弹窗，原因没查出来。
+//   未核对：TikTok 发成功的样子、被平台拦下时弹什么。对不上就停下写明原因。
 import * as drv from './driver.mjs';
 import { sameLink, videoKey } from './comment-plan.mjs';
 
@@ -14,6 +15,10 @@ const OFF = `(b=>!!b.disabled||b.hasAttribute('disabled')||b.getAttribute('aria-
 const YT_BOX = all('ytd-comments ytd-comment-simplebox-renderer #contenteditable-root'), YT_SEND = all('ytd-comments ytd-comment-simplebox-renderer #submit-button button');
 const YT_ENTRY = all('ytd-comments ytd-comment-simplebox-renderer #simplebox-placeholder');
 const TT_CBOX = all('[data-e2e="comment-input"] [contenteditable=true]'), TT_SEND = all('[data-e2e="comment-post"]');
+// 播放器自己的字幕设置框（标题 Captions）：没人点它，也会时有时无地出现在页面里，role 同样是 dialog。只放过它，别的弹窗一律算
+const TT_DIALOGS = `${all('[role=dialog]')}.filter(d=>!d.querySelector('[data-e2e="desktop-playback-caption-modal"]'))`;
+// 点完发送后一闪而过的提示。只用来写进原因，不拿来判断发没发成；两家提示条的真实结构都没见过
+const NOTICES = `${all('[role=alert], [role=status], [class*=oast]')}.map(${TXT}).filter(Boolean)`;
 
 // 每家的页面读法。SNAP 一次读全，两家读出来是同一个形状：
 //   ids 页面上的视频编号（两处，都要对）、owner 登录的就是作者、open 公开、title 标题或文案、blocked 关了评论的提示、
@@ -46,7 +51,7 @@ const SITES = {
       return {ids:[v.id||'',(location.pathname.match(/\\/video\\/(\\d+)/)||[])[1]||''], owner:!!me&&(v.author||{}).uniqueId===me, title:v.desc||'',
         open:d.statusCode===0&&v.takeDown===0&&['privateItem','secret','forFriend','isReviewing'].every(k=>v[k]===false),
         blocked:'', entry:${TT_CBOX}.length, boxes:${TT_CBOX}.map(txt), send:${TT_SEND}.map(b=>({off:off(b)})),
-        dialogs:[...${all('[role=dialog]')}.map(txt).filter(Boolean),...(${all('[id*=captcha],[class*=captcha]')}.length?['人机验证']:[])], total:typeof n==='number'?n:null, items:items.length,
+        dialogs:[...${TT_DIALOGS}.map(txt).filter(Boolean),...(${all('[id*=captcha],[class*=captcha]')}.length?['人机验证']:[])], total:typeof n==='number'?n:null, items:items.length,
         mine:items.filter(c=>who(c)==='/@'+me).map(c=>({text:txt(c),links:[]}))}})()`,
     same: (a, b) => flat(a).slice(0, 80) === flat(b).slice(0, 80),   // 和作品列表查重一样，只比前 80 个字
   },
@@ -95,7 +100,7 @@ export const lookAgain = (id, url, want) => drv.withTab(url, async (T) => { cons
 //   clicked 点过发送，但没在页面上看到。不管怎样都不再点
 // clicked = 以前点过发送：只回来看，不再点。onClick 在点之前调用，用来记下「点过了」
 export async function postComment(id, { url, title, link, body }, { clicked = false, onClick }) {
-  const S = SITES[id], vid = videoKey(id, url), want = { vid, title, link }; let sent = false, asks = [];
+  const S = SITES[id], vid = videoKey(id, url), want = { vid, title, link }; let sent = false, seen = [];
   if (!vid) return stop(`视频链接「${url}」认不出是哪条视频`);
   const page = S.page(vid, url), lost = (m) => ({ state: 'clicked', detail: `点了发送，但页面上没看到这条评论${m ? `（${m}）` : ''}。请到视频下面看一眼；确实没有就自己发，这里不会再点第二次` });
   try {
@@ -118,8 +123,10 @@ export async function postComment(id, { url, title, link, body }, { clicked = fa
       if (f.send[0].off) return stop('发送按钮点不了');
       onClick(); sent = true;   // 先记上再点；没记成就不点
       await drv.evaluate(T, `(${S.send}.click(), 1)`);
-      await drv.sleep(6000);
-      asks = ((await drv.evaluate(T, S.snap).catch(() => null)) || { dialogs: [] }).dialogs;
+      const tips = new Set();
+      for (let i = 0; i < 6; i++) { await drv.sleep(1000); for (const x of await drv.evaluate(T, NOTICES).catch(() => null) || []) tips.add(x); }
+      const a = await drv.evaluate(T, S.snap).catch(() => null);
+      if (a) seen = [a.dialogs.length && `页面弹出${quote(a.dialogs)}，没有点它`, tips.size && `页面提示${quote([...tips])}`, a.boxes.length === 1 && (a.boxes[0] ? '点完评论框里的字还在' : '点完评论框已经空了')];
       return null;
     }, { wait: 5000 });
     if (early) return early;
@@ -131,5 +138,5 @@ export async function postComment(id, { url, title, link, body }, { clicked = fa
     if (r.found) return { state: 'posted', detail: '已发，回页面看到了' };
     why = r.why;
   }
-  return lost([asks.length && `页面弹出${quote(asks)}，没有点它`, why].filter(Boolean).join('；'));
+  return lost([...seen, why].filter(Boolean).join('；'));
 }

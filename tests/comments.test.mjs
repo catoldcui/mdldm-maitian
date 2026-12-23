@@ -147,6 +147,14 @@ for (const site of EN) {
     assert.equal(sent(f), 1); assert.equal(typed(f).length, 1); assert.equal(record(f).state, 'posted');
   });
 
+  test(`${site} · 点完没看到：把页面提示和评论框的样子写进原因`, (t) => {
+    const f = now(t, site, { after: 'none', tips: ['Try again later'] }); f.run();
+    assert.equal(record(f).state, 'clicked'); assert.match(record(f).detail, /页面提示「Try again later」；点完评论框已经空了/); assert.equal(sent(f), 1);
+    const g = now(t, site, { after: 'none', keepText: true }); g.run();
+    assert.equal(record(g).state, 'clicked'); assert.match(record(g).detail, /点完评论框里的字还在/); assert.doesNotMatch(record(g).detail, /页面提示/); assert.equal(sent(g), 1);
+    const h = now(t, site, { tips: ['Comment posted'] }); h.run(); assert.equal(record(h).detail, '已发，回页面看到了', '看到了就不写这些');
+  });
+
   test(`${site} · 点的那一下报错、其实发出去了：回去看到就算已发`, (t) => {
     const f = now(t, site, { sendThrows: true }); f.run(); assert.equal(sent(f), 1); assert.equal(record(f).state, 'posted');
   });
@@ -162,6 +170,19 @@ for (const site of EN) {
     const r = f.hub('comment', 'ep'); assert.equal(r.code, 1); assert.match(r.out, /评论链接/);
   });
 }
+
+// 真实页面上见到的字幕设置框：没人点它也会出现，和真弹窗同一套结构，只有里面的标记不同
+const CAPTIONS = { e2e: 'desktop-playback-caption-modal', text: 'Captions Show captions (unavailable)' };
+test('TikTok 播放器的字幕设置框不算弹窗：照常发一次，回看也不受影响', (t) => {
+  const f = now(t, 'TikTok 英文', { fixedDialogs: [CAPTIONS] }); f.run(); assert.equal(sent(f), 1); assert.equal(record(f).state, 'posted');
+  const g = now(t, 'TikTok 英文', { after: 'none', fixedDialogs: [CAPTIONS] }); g.run(); assert.equal(record(g).state, 'clicked'); assert.doesNotMatch(record(g).detail, /弹/);
+  g.patch({ watch: { fixedDialogs: [CAPTIONS], comments: [{ me: true, text: LINK, link: LINK }] } }); g.hub('comment', 'ep'); assert.equal(record(g).state, 'posted'); assert.equal(sent(g), 1);
+});
+test('TikTok 字幕设置框以外的弹窗照样停下，和它同时开着也一样', (t) => {
+  for (const fixedDialogs of [[CAPTIONS, 'Verify it is you'], [{ e2e: 'some-other-modal', text: 'Verify it is you' }]]) {
+    const f = now(t, 'TikTok 英文', { fixedDialogs }); f.run(); assert.equal(sent(f), 0); assert.deepEqual(typed(f), []); assert.equal(record(f).state, 'stopped'); assert.match(record(f).detail, /弹窗「Verify it is you」/);
+  }
+});
 
 test('点过发送的，之后 publish.json 写坏了再跑：还是记着点过', (t) => {
   const f = now(t, 'YouTube 英文', { after: 'none' }); f.run(); assert.equal(record(f).state, 'clicked');
