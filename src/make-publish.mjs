@@ -134,11 +134,15 @@ if (existsSync(localExt)) {
   if (m.extend) m.extend({ out, sec, field, header, md, covers, pick });
 }
 
-// 重新生成时保留手动加的 skip（比如某平台已经发过）
+// 重新生成时保留手动加的 skip（比如某平台已经发过）和 publish（说了先不发布，重新生成不能把它弄丢）
 const target = join(dir, 'publish.json');
 if (existsSync(target)) {
   const old = JSON.parse(readFileSync(target, 'utf8'));
-  for (const [k, p] of Object.entries(old.platforms || {})) if (p.skip && out.platforms[k]) out.platforms[k].skip = p.skip;
+  if ('publish' in old) out.publish = old.publish;
+  for (const [k, p] of Object.entries(old.platforms || {})) if (out.platforms[k]) {
+    if (p.skip) out.platforms[k].skip = p.skip;
+    if ('publish' in p) out.platforms[k].publish = p.publish;
+  }
 }
 writeFileSync(target, JSON.stringify(out, null, 2) + '\n');
 

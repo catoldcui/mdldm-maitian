@@ -59,7 +59,8 @@ export function eveningCheckDue(publish, now, nextSweep) {
 // sweep can be over 24h later. Give that episode one eligible link lookup.
 export function linkCheckDue(schedule, created, previous, now) {
   const anchor = schedule || created, eligible = schedule ? schedule + 5 * MIN : created;
-  return now >= eligible && now < created + 14 * DAY && (now < anchor + DAY || !(previous >= eligible));
+  // 14 天从创建和定时里晚的那个算起：TikTok、YouTube 能定到两周以后，到时候也要更新成已发布、记下链接
+  return now >= eligible && now < Math.max(schedule || 0, created) + 14 * DAY && (now < anchor + DAY || !(previous >= eligible));
 }
 
 export function notifyScheduleChange() {

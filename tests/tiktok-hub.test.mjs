@@ -1,4 +1,4 @@
-// 中控里的 TikTok 和 YouTube：只填写不自动提交、查重没读到就停、定时核对按时间点比。浏览器全是假的。
+// 中控里的 TikTok 和 YouTube：写进 manual 只填写不提交（自动点发布见 auto-publish.test.mjs）、查重没读到就停、定时核对按时间点比。浏览器全是假的。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -42,8 +42,8 @@ function fixture(t, { manual = ['youtube'], platforms, schedule } = {}) {
 }
 const list = (...rows) => JSON.stringify({ rows, zone: 'America/Los_Angeles' });
 
-test('TikTok 只填写：没写进 manual 也停在「待你点发布」，不碰任何提交代码', (t) => {
-  const f = fixture(t, { manual: [] });
+test('TikTok 写进 manual：填完停在「待你点发布」，不碰任何提交代码', (t) => {
+  const f = fixture(t, { manual: ['tiktok'] });
   f.run(['run', f.ep], { TEST_LIST: list() });
   assert.equal(f.task('tiktok').state, 'awaiting_user'); assert.match(f.calls(), /runBatch tiktok/); assert.doesNotMatch(f.calls(), /SUBMIT/);
 });

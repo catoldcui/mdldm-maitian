@@ -2,11 +2,11 @@
 // 发布中控：分批发布、状态落盘、防重、飞书通知、自动取链接
 //   hub login [--only a,b]                      打开专用 Chrome 的平台登录页，供你登录（网页「系统 → 平台」按平台打开）
 //   hub doctor [--only a,b] [--quiet]           检查平台登录态和上传页结构（不上传、不填写），结果给网页用
-//   hub run <工程目录> [--only a,b] [--force]   发起（或续跑）一期
+//   hub run <工程目录> [--only a,b] [--force] [--no-publish]   发起（或续跑）一期；--no-publish 这一次只填好，不点发布
 //   hub status [id] [--logs]                    看状态
 //   hub sync <id> [--only a,b]                  取链接、更新状态，写回发布记录
 //   hub mark <id> <平台> <状态> [备注] [--url 链接]   人工改状态
-//   hub submit <id> <instagram|threads|youtube|x>      中控卡住时，把已填好的发帖页单独提交一次（先查重）
+//   hub submit <id> <instagram|threads|youtube|x|tiktok>   把已填好、停着没发的发帖页提交一次（先查重）
 //   hub adopt <工程目录>                         登记一期已发过的（不上传）
 //   hub metrics [id]                            采集流量并发日报
 //   hub metrics-login <bilibili[@账号]>         打开指定 B站账号的流量浏览器
@@ -26,7 +26,9 @@ import { learnOn, learnUrl, GROUP_URL } from './learn.mjs';
 import { validateProject } from './validate.mjs';
 import { STORE_URL, pluginInfo, pluginDir, engineLabel } from './plugin.mjs';
 import { xExisting, xSubmit, ytRows, ytSubmit, zszCourses, douyinTopics, igExisting, igSubmit, threadsExisting, threadsSubmit } from './checks.mjs';
-import { ttRows } from './tiktok-check.mjs';
+import { ttRows, ttSubmit } from './tiktok-check.mjs';
+import { TT_BOX } from './tiktok-studio.mjs';
+import { ytDraft, ytSettled, ytTimed } from './youtube-studio.mjs';
 import { holdPublishLock } from './publish-lock.mjs';
 import { timezone } from './timezone.mjs';
 import { toIso, hasOffset, instants, wallTime, wallText } from './when.mjs';
@@ -100,8 +102,15 @@ async function runBatch(ep, pj, batch) {
   return last;
 }
 
-// 批次跑完后：自动平台回读核对并提交，手动平台交给你自己点
-async function after(ep, pj, id, res) {
+// 用户说了先不发布：publish.json 整期或单个平台写 publish:false（写成别的值也当不发布），或 hub run --no-publish（只管这一次）
+const HOLD = '说了先不发布', NO_PUBLISH = args.includes('--no-publish') ? ' --no-publish' : '';
+const saidNo = (pj, id) => !!NO_PUBLISH || [pj, pj.platforms[id]].some(o => o.publish !== undefined && o.publish !== true);
+// YouTube、TikTok 点发布之前先记一笔。点过又没确认上的，不管重跑还是 hub submit 都不再点；hub mark 之后才重新算
+const clickedKey = (ep, id) => `clicked:${ep.id}:${id}`;
+const holdClicked = (ep, id) => setTask(ep.id, id, 'awaiting_user', `之前点过一次发布，列表里没确认上，没有再点。先去 ${NAMES[id]} 后台看一眼：确实没有这一条，再运行 hub mark ${ep.id} ${id} planned，然后重跑`);
+
+// 批次跑完后：自动平台回读核对并提交，手动平台和说了不发布的交给你自己点。asked = 你运行了 hub submit，明确要发
+async function after(ep, pj, id, res, { asked = false } = {}) {
   if (!canPublish(id)) return;
   const p = pj.platforms[id];
   if (res.state !== 'filled') return;
@@ -112,33 +121,37 @@ async function after(ep, pj, id, res) {
       const got = await douyinTopics(res.tabId).catch(() => []);
       if (got.length !== (p.topics || []).length) { setTask(ep.id, id, 'awaiting_user', `话题只识别了 ${got.length}/${p.topics.length} 个，发之前请补`); return; }
     }
-    // 知乎、TikTok 只填写。没写进 config.manual 也不走自动提交，避免误点发布。
-    if (id === 'zhihu' || id === 'tiktok' || config.manual.includes(id)) { setTask(ep.id, id, 'awaiting_user', pj.schedule ? '已设定时，核对后点「定时发布」' : '核对后点发布'); return; }
+    // 没有提交函数的平台（知乎等）没写进 config.manual 也不走自动提交，避免误点发布。
+    const no = !asked && saidNo(pj, id);
+    if ((id !== 'zsz' && !SUBMIT_PAGES[id]) || no || (!asked && config.manual.includes(id))) { setTask(ep.id, id, 'awaiting_user', `${no ? `${HOLD}：` : ''}${pj.schedule ? '已设定时，核对后点「定时发布」' : '核对后点发布'}`); return; }
     if (id === 'zsz') {
       const cs = await zszCourses(p.title);
       if (cs.length === 1) setTask(ep.id, id, cs[0].vis === 'published' ? 'published' : 'scheduled', cs[0].vis === 'published' ? '已上线' : '转码中，完成后自动上线', { url: SITE.courseUrl(cs[0]) });
       else { setTask(ep.id, id, 'failed', `后台同名课程有 ${cs.length} 节`); await notify(`❌ ${ep.name}\n知识站：同名课程 ${cs.length} 节，请检查`); }
       return;
     }
-    const r = id === 'x' ? await xSubmit(res.tabId, p.text, pj.schedule) : id === 'instagram' ? await igSubmit(res.tabId, p.caption, pj.schedule) : id === 'threads' ? await threadsSubmit(res.tabId, p.text, pj.schedule) : await ytSubmit(res.tabId, p.title, pj.schedule);
+    if (getMeta(clickedKey(ep, id))) { holdClicked(ep, id); return; }
+    const onClick = () => { setMeta(clickedKey(ep, id), Date.now()); log(ep.id, id, 'click-publish', `tab ${res.tabId}`); };
+    const r = id === 'x' ? await xSubmit(res.tabId, p.text, pj.schedule) : id === 'instagram' ? await igSubmit(res.tabId, p.caption, pj.schedule) : id === 'threads' ? await threadsSubmit(res.tabId, p.text, pj.schedule) : id === 'tiktok' ? await ttSubmit(res.tabId, p.caption, pj.schedule, onClick) : await ytSubmit(res.tabId, p.title, pj.schedule, onClick);
     log(ep.id, id, 'submit', JSON.stringify(r));
-    if (r.ok) setTask(ep.id, id, r.state, r.detail || '', { url: r.url });
+    if (r.ok) { setTask(ep.id, id, r.state, r.detail || '', { url: r.url || undefined }); setMeta(clickedKey(ep, id), ''); }
     else { setTask(ep.id, id, 'awaiting_user', r.reason); await notify(`⚠️ ${ep.name}\n${NAMES[id]} 没能自动提交：${r.reason}`); }
   } catch (e) { setTask(ep.id, id, 'awaiting_user', `自动步骤出错：${e.message}`); await notify(`⚠️ ${ep.name}\n${NAMES[id]} 自动步骤出错：${e.message}`); }
 }
 
-// hub submit <id> <平台>：中控卡住时，把专用 Chrome 里已经填好的发帖页单独提交一次（只限 X / YouTube / Instagram / Threads）
+// hub submit <id> <平台>：中控卡住时，把专用 Chrome 里已经填好的发帖页单独提交一次（只限下面几家；填完按你说的停下没发的，也用它来发）
 // 先查重，页面必须恰好一个，然后走和自动流程一样的 after()：存档截图 → 核对 → 点一次 → 记状态
 const SUBMIT_PAGES = {
   instagram: [/instagram\.com/, `!!document.querySelector('[role=dialog] [contenteditable=true]')`],
   threads: [/threads\.(com|net)/, `!![...document.querySelectorAll('div[role=dialog]')].find(d=>d.querySelector('[contenteditable=true]')&&d.querySelector('video'))`],
   youtube: [/studio\.youtube\.com/, `!!document.querySelector('ytcp-uploads-dialog')`],
   x: [/(x|twitter)\.com/, `!!(document.querySelector('[data-testid=tweetTextarea_0]')||document.querySelector('[role=dialog] textarea'))`],
+  tiktok: [/tiktok\.com\/tiktokstudio\/upload/, `!!${TT_BOX}`],
 };
 const refuse = (m) => Object.assign(new Error(m), { quiet: true });   // 拒绝提交是正常保护，不发飞书
 // 查重抛错，或 YouTube 列表根本没读到：停在待你点发布，不当成「没有重复」继续上传。
 async function holdUnchecked(ep, id, why, verb = '没有上传') {
-  const retry = verb === '没有上传' ? '用 hub run --force 重跑' : '再跑一次 hub submit';
+  const retry = verb === '没有上传' ? `用 hub run --force${NO_PUBLISH} 重跑` : '再跑一次 hub submit';
   const detail = `查重失败，${verb}：${String(why || '没有结果').replace(/\s+/g, ' ').slice(0, 180)}。确认线上没有重复后，${retry}`;
   setTask(ep.id, id, 'awaiting_user', detail);
   console.log(`${NAMES[id] || id} ${detail}`);
@@ -163,6 +176,8 @@ async function submitOne() {
   if (!p || p.skip) throw refuse(`publish.json 里没有 ${id}，或已设 skip`);
   const t = getTask(ep.id, id);
   if (t && ['scheduled', 'published'].includes(t.state)) throw refuse(`${NAMES[id]} 已经是「${STATE_CN[t.state]}」，不再提交`);
+  // 填写时报过错的，提交前的核对查不全（标签、内容披露这些不再读一遍），不代点。上传超时不算填写错误，后来传完了可以提交
+  if (['youtube', 'tiktok'].includes(id) && t && t.state === 'failed' && t.detail !== '上传超时') throw refuse(`${NAMES[id]} 填写时有错误「${t.detail}」，没有提交。在页面上改好后请自己点发布`);
   await drv.ensure();
   const held = holdPublishLock(ep.id);
   try {
@@ -172,13 +187,13 @@ async function submitOne() {
   if (id === 'youtube') {
     const r = await lookupExisting(ep, id, () => ytRows(p.title), { verb: '没有提交', fail: (rows) => rows == null ? 'YouTube Studio 列表没读到' : '' });
     if (!r.ok) throw refuse(`${NAMES[id]} 查重失败，没有提交`);
-    if (r.value.length > 1 || r.value.some(row => !/草稿|待处理|上传|处理中/.test(row))) throw refuse(`YouTube Studio 里已有：${r.value.join('；')}，不再提交`);
+    if (r.value.length > 1 || r.value.some(row => !ytDraft(row))) throw refuse(`YouTube Studio 里已有：${r.value.join('；')}，不再提交`);
   }
   const [re, ready] = SUBMIT_PAGES[id], cands = [];
   for (const tab of await drv.adoptTabs(re)) if (await drv.evaluate(tab, ready).catch(() => false)) cands.push(tab);
   if (cands.length !== 1) throw refuse(`专用 Chrome 里填好的 ${NAMES[id]} 发帖页有 ${cands.length} 个，要恰好 1 个才提交`);
   log(ep.id, id, 'manual-submit', `tab ${cands[0]}`);
-  await after(ep, pj, id, { state: 'filled', tabId: cands[0] });
+  await after(ep, pj, id, { state: 'filled', tabId: cands[0] }, { asked: true });
   const now = getTask(ep.id, id);
   console.log(`${NAMES[id]}：${STATE_CN[now.state] || now.state}${now.detail ? `（${now.detail}）` : ''}`);
   if (['scheduled', 'published'].includes(now.state)) await notify(`✅ ${ep.name}\n${NAMES[id]}（hub submit）：${STATE_CN[now.state]}${now.detail ? `，${now.detail}` : ''}`);
@@ -205,6 +220,11 @@ async function run() {
   if (off.length) { todo = todo.filter(id => !DISABLED.has(id)); console.log(`已停用、跳过：${off.map(i => NAMES[i]).join('、')}`); }
   // 知识站已停用（系统页开关）：不进这一轮
   if (!SITE && todo.includes('zsz')) { setTask(ep.id, 'zsz', 'skipped', '已在系统里停用'); todo = todo.filter(i => i !== 'zsz'); console.log('知识站已停用，跳过'); }
+  // 知识站传完就自动上线，X 长文由守护进程到点发，都没有「停在发布前」这一步：说了不发布就不开始
+  for (const id of todo.filter(i => saidNo(pj, i) && (i === 'zsz' || pj.platforms[i].mode === 'article+quote'))) {
+    todo = todo.filter(i => i !== id);
+    if (!['scheduled', 'published'].includes((getTask(ep.id, id) || {}).state)) setTask(ep.id, id, 'awaiting_user', `${HOLD}：这一家填好就等于发出去，所以没有开始。要发就去掉 publish:false，用 hub run --force 重跑`);
+  }
   // X 长文模式（长文 + 视频帖引用长文）：不走插件填写，定时前 25 分钟由守护进程调长文脚本
   if (todo.includes('x') && pj.platforms.x.mode === 'article+quote') {
     if (!articleOn()) throw new Error('这期 X 是长文模式，只在作者自己的本地插件环境里可用；把 publish.json 里 X 的 mode 去掉，按普通视频帖发');
@@ -230,7 +250,7 @@ async function run() {
     const rows = r.value;
     todo = todo.filter(i => i !== 'youtube');
     const url = (rows[0].match(/https:\S+/) || [])[0];
-    if (rows.length === 1 && /已安排|定时|首播|公开/.test(rows[0]) && !/草稿|待处理|不公开|私享/.test(rows[0])) setTask(ep.id, 'youtube', /已安排|定时|首播/.test(rows[0]) ? 'scheduled' : 'published', rows[0].replace(/ https:\S+/, ''), { url });
+    if (ytSettled(rows)) setTask(ep.id, 'youtube', ytTimed(rows[0]) ? 'scheduled' : 'published', rows[0].replace(/ https:\S+/, ''), { url });
     else { setTask(ep.id, 'youtube', 'awaiting_user', `Studio 里已有 ${rows.length} 条同标题视频：${rows.join('；')}`); await notify(`⚠️ ${ep.name}\nYouTube Studio 里已有同标题视频（${rows.join('；')}），没有再上传，请先处理`); }
   } }
   if (todo.includes('instagram')) { const r = await lookupExisting(ep, 'instagram', () => igExisting(pj.platforms.instagram.caption, pj.schedule)); if (!r.ok) todo = todo.filter(i => i !== 'instagram'); else if (r.value) { const e = r.value; setTask(ep.id, 'instagram', e.count > 1 ? 'awaiting_user' : e.state, e.detail, { url: e.url }); todo = todo.filter(i => i !== 'instagram'); console.log('Instagram 上已经有这一期，跳过'); if (e.count > 1) await notify(`⚠️ ${ep.name}\nInstagram ${e.detail}，请去定时内容里删掉多余的`); } }
@@ -243,6 +263,8 @@ async function run() {
   } }
   if (todo.includes('threads')) { const r = await lookupExisting(ep, 'threads', () => threadsExisting(pj.platforms.threads.text)); if (!r.ok) todo = todo.filter(i => i !== 'threads'); else if (r.value) { setTask(ep.id, 'threads', r.value.state, r.value.detail, { url: r.value.url }); todo = todo.filter(i => i !== 'threads'); console.log('Threads 上已经有这条，跳过'); } }
   if (todo.includes('zsz')) { const r = await lookupExisting(ep, 'zsz', () => zszCourses(pj.platforms.zsz.title), { fail: (cs) => Array.isArray(cs) ? '' : '知识站课程列表没读到' }); if (!r.ok) todo = todo.filter(i => i !== 'zsz'); else if (r.value.length) { const cs = r.value; setTask(ep.id, 'zsz', cs[0].vis === 'published' ? 'published' : 'scheduled', '后台已有同名课程', { url: SITE.courseUrl(cs[0]) }); todo = todo.filter(i => i !== 'zsz'); } }
+  // 防重 4：点过发布、但列表里还没确认上的，--force 也不再传
+  for (const id of todo.filter(i => getMeta(clickedKey(ep, i)))) { holdClicked(ep, id); todo = todo.filter(i => i !== id); console.log(`${NAMES[id]} 之前点过一次发布，没有再上传`); }
   // 知识站没有定时：建课转码完就直接上线、发 VIP 群通知。定时发布的期推迟到定时前 ZSZ_LEAD 分钟由守护进程建课
   //（2026-11-12 第 37 期提前将近一天上线）
   if (todo.includes('zsz') && !args.includes('--now') && pj.schedule && Date.parse(pj.schedule) - Date.now() > (ZSZ_LEAD + 10) * 60000) {
@@ -313,7 +335,7 @@ async function retryLoggedOut(ep, pj, loggedOut) {
       await board({ site: false });
     } finally { held.release(); }
   }
-  if (retry.length) await notify(`⚠️ ${ep.name}\n${retry.map(i => NAMES[i]).join('、')} 20 分钟内还没登录，没补跑；登录后运行 hub run <目录> --only ${retry.join(',')}`);
+  if (retry.length) await notify(`⚠️ ${ep.name}\n${retry.map(i => NAMES[i]).join('、')} 20 分钟内还没登录，没补跑；登录后运行 hub run <目录> --only ${retry.join(',')}${NO_PUBLISH}`);
 }
 
 // 取链接、更新状态；写 NAS 的 发布记录.json，回填发布素材 md 头部的「已发布」行
@@ -335,6 +357,7 @@ async function sync(ep, ids, quiet = false) {
     }
     log(ep.id, id, 'links', JSON.stringify(v));
     if (state) setTask(ep.id, id, state, [v.status, v.note].filter(Boolean).join('，'), { url: v.url || undefined, publishedAt: bjt || undefined, publishedTitle: pj.platforms[id] && pj.platforms[id].published_title });
+    if (state && getMeta(clickedKey(ep, id))) setMeta(clickedKey(ep, id), '');   // 点完当时没确认上，现在列表里有了
     // 平台实际记录的定时和计划不一致就报警（视频号第 36 期 15:00、第 37 期 22:00、第 4 期 20:00 都被改过）
     if (state === 'scheduled' && pj.schedule && v.time) {
       let t = typeof v.time === 'number' ? v.time : NaN;
@@ -526,7 +549,7 @@ async function daemon() {
             const due = sched - 25 * MIN;
             if (now < due) { next = Math.min(next, due); continue; }
             let pj; try { pj = loadProject(ep.dir); } catch { continue; }
-            if (pj.platforms.x?.mode !== 'article+quote') continue;
+            if (pj.platforms.x?.mode !== 'article+quote' || saidNo(pj, 'x')) continue;
             setMeta(`xart:${ep.id}`, now); startArticleJob(ep, pj);
             await notify(`🕕 ${ep.name}\nX：启动长文脚本，${new Date(sched).toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5)} 发长文，再发引用长文的视频帖`);
           }
@@ -542,8 +565,8 @@ async function daemon() {
       await drv.sleep(5 * MIN);
       try {
         for (const ep of episodes()) {
-          const ids = getTasks(ep.id).filter(t => t.state === 'awaiting_user' && config.manual.includes(t.platform) && canPublish(t.platform)
-            && Date.now() - Date.parse(t.updated_at) < 2 * 60 * MIN).map(t => t.platform);
+          const ids = getTasks(ep.id).filter(t => t.state === 'awaiting_user' && (config.manual.includes(t.platform) || (t.detail || '').startsWith(HOLD)) && canPublish(t.platform)
+            &&Date.now() - Date.parse(t.updated_at) < 2 * 60 * MIN).map(t => t.platform);
           if (!ids.length) continue;
           let held; try { held = holdPublishLock(ep.id); } catch { continue; }   // 这一期正在发：不去抢页面
           try {
@@ -584,9 +607,9 @@ async function daemon() {
   async function checkDaemon() {
     if (!(await ensureNas()) && every('nasAlert', 60 * MIN)) await notify('⚠️ 麦田读不到 NAS，已尝试自动挂载但没成功');
     for (const ep of episodes()) {
-      if (Date.now() - Date.parse(ep.created_at) > 14 * 86400e3) continue;
-      const tasks = getTasks(ep.id).filter(t => canPublish(t.platform)); if (!tasks.length) continue;
       const sched = ep.schedule ? Date.parse(ep.schedule) : 0;
+      if (Date.now() - Math.max(Date.parse(ep.created_at), sched || 0) > 14 * 86400e3) continue;   // 定在两周以后的，到时候也要查
+      const tasks = getTasks(ep.id).filter(t => canPublish(t.platform)); if (!tasks.length) continue;
       // 已建的课复查是否真正上线
       const zt = tasks.find(t => t.platform === 'zsz');
       if (SITE && zt && zt.state === 'scheduled' && every(`zszcheck:${ep.id}`, 10 * MIN)) {
@@ -597,7 +620,7 @@ async function daemon() {
       const unsettled = tasks.filter(t => t.state === 'scheduled' || (t.state === 'published' && !t.url && t.platform !== 'channels'));
       if (waiting.length && every(`remind:${ep.id}`, 20 * MIN)) {
         const changed = await sync(ep, waiting.map(t => t.platform), true).catch(() => false);
-        const still = getTasks(ep.id).filter(t => canPublish(t.platform) && t.state === 'awaiting_user');
+        const still = getTasks(ep.id).filter(t => canPublish(t.platform) && t.state === 'awaiting_user' && !(t.detail || '').startsWith(HOLD));   // 你说了先不发布的不催
         if (still.length && !changed) await notify(`⏰ ${ep.name}\n还在等你点发布：${still.map(t => `${NAMES[t.platform]}${t.detail && t.detail.startsWith('查重失败') ? `（${t.detail.slice(0, 80)}）` : ''}`).join('、')}${sched ? `\n定时时间 ${ep.schedule.replace('T', ' ').slice(0, 16)}` : ''}`);
       }
       if (unsettled.length && linkCheckDue(sched, Date.parse(ep.created_at), Number(getMeta(`sync:${ep.id}`)), Date.now()) && every(`sync:${ep.id}`, 30 * MIN)) {
@@ -703,8 +726,8 @@ try {
     const list = args[1] && !args[1].startsWith('--') ? [getEpisode(args[1])].filter(Boolean) : episodes().slice(0, 5);
     if (!list.length) console.log('还没有记录');
     for (const e of list) { console.log(`\n【${e.id}】${e.name}  定时 ${e.schedule || '立即'}\n${table(e.id)}`); if (args.includes('--logs')) console.log(recentLogs(e.id).map(l => `  ${l.ts.slice(11, 19)} ${l.platform} ${l.action} ${l.result}`).join('\n')); }
-  } else if (cmd === 'mark') { setTask(args[1], args[2], args[3], (args[4] && !args[4].startsWith('--') ? args[4] : '人工标记'), { url: opt('--url') || undefined }); log(args[1], args[2], 'mark', args[3]); console.log(table(args[1])); }
+  } else if (cmd === 'mark') { setTask(args[1], args[2], args[3], (args[4] && !args[4].startsWith('--') ? args[4] : '人工标记'), { url: opt('--url') || undefined }); setMeta(clickedKey({ id: args[1] }, args[2]), ''); log(args[1], args[2], 'mark', args[3]); console.log(table(args[1])); }
   else if (cmd === 'notify-test') await notify('发布中控已接通 ✅');
-  else console.log('用法：hub login [--only a,b] | doctor [--only a,b] [--quiet] | run <工程目录> [--only a,b] [--force] | status [id] [--logs] | sync <id> | followers [--skip xhs] | metrics [id] [--skip xhs] | metrics-accounts [--skip a,b] | metrics-login <bilibili[@账号]> | mark <id> <平台> <状态> | submit <id> <instagram|threads|youtube|x> | daemon');
+  else console.log('用法：hub login [--only a,b] | doctor [--only a,b] [--quiet] | run <工程目录> [--only a,b] [--force] [--no-publish] | status [id] [--logs] | sync <id> | followers [--skip xhs] | metrics [id] [--skip xhs] | metrics-accounts [--skip a,b] | metrics-login <bilibili[@账号]> | mark <id> <平台> <状态> | submit <id> <instagram|threads|youtube|x|tiktok> | daemon');
 } catch (e) { console.error('出错：' + e.message); if (!e.quiet) await notify(`❌ 发布中控出错：${e.message.slice(0, 300)}${helpTip()}`); code = 1; }
 await drv.close(); db.close(); process.exit(code);

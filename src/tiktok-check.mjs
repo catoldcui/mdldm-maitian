@@ -1,5 +1,44 @@
-// TikTok 发布前查重：TikTok Studio 作品列表里同文案的作品。列表没读到返回 null，不当成没有重复。
+// TikTok 发布前查重和提交。作品列表没读到返回 null，不当成没有重复。
 import * as drv from './driver.mjs';
-import { ttList, ttSame } from './tiktok-studio.mjs';
+import { timezone } from './timezone.mjs';
+import { ttList, ttSame, ttCheckSchedule, TT_FORM, TT_SCHEDULE, TT_MODALS, TT_TITLE, TT_BUTTONS, TT_POST_BTN, TT_SCHEDULE_BTN } from './tiktok-studio.mjs';
 
 export const ttRows = (caption) => drv.withTab('https://www.tiktok.com/tiktokstudio/content', async (id) => ttSame(await ttList((e) => drv.evaluate(id, e), drv.sleep), caption), { wait: 5000 });
+
+const flat = (s) => String(s || '').replace(/[\s\u200b\ufeff]+/g, '');
+const names = (rows) => rows.map(r => `${r.state} ${r.label}`.trim()).join('；');
+
+// 全部核对过才点一次 Post / Schedule，再去作品列表确认。点之前先调 onClick 记下「点过了」，之后不管结果如何都不再点。
+// 按钮和弹窗的结构在真实页面上只读核对过；点下去之后的样子没在真实页面上试过（2026-12-23）
+export async function ttSubmit(tabId, caption, scheduleIso, onClick) {
+  const at = scheduleIso ? Date.parse(scheduleIso) : null, want = at ? 'Schedule' : 'Post', no = (m) => ({ ok: false, reason: `TikTok ${m}，没点` });
+  // 查重要另开页面，先做；表单最后读，读完马上点
+  const dup = await ttRows(caption);
+  if (!dup) return no('作品列表没读到，不知道有没有重复');
+  if (dup.length) return no(`上已有 ${dup.length} 条同文案的作品（${names(dup)}）`);
+  const f = await drv.evaluate(tabId, TT_FORM).catch(() => null);
+  if (!f || f.caption === null) return no('上传页不见了，或显示上传失败');
+  if (!f.done) return no('视频还没传完');
+  if (flat(f.caption) !== flat(caption)) return no('文案和 publish.json 不一致');
+  if (f.modals.length) return no(`页面上开着弹窗「${f.modals.join('」「')}」`);
+  if (at) { const r = ttCheckSchedule(await drv.evaluate(tabId, TT_SCHEDULE), at, timezone()); if (!r.ok) return no(r.msg); }
+  else if (f.picker) return no('页面上开着定时，但这一期没有写定时');
+  const [b] = f.buttons;
+  if (f.buttons.length !== 1) return no(`提交按钮有 ${f.buttons.length} 个，要恰好 1 个`);
+  if (b.off || !(at ? TT_SCHEDULE_BTN : TT_POST_BTN).test(b.text)) return no(`提交按钮是「${b.text}」${b.off ? '（点不了）' : ''}，不是可点的「${want}」`);
+  onClick();
+  await drv.evaluate(tabId, `(${TT_BUTTONS}[0].click(), 1)`);
+  let rows = null, asks = [];
+  for (let i = 0; i < 7; i++) {   // 列表刷新可能慢：最多看 3 分钟左右
+    await drv.sleep(i ? 30000 : 8000);
+    asks = await drv.evaluate(tabId, `${TT_MODALS}.map(${TT_TITLE})`).catch(() => []);   // 发完页面会跳走，读不到很正常
+    rows = await ttRows(caption).catch(() => null);
+    if (rows && rows.length) break;
+  }
+  const r = rows && rows.length === 1 ? rows[0] : null, wait = r && r.state === '处理中';
+  if (r && (wait || (r.state === '已安排') === !!at) && !(at && r.at && Math.abs(r.at - at) > 60000)) {
+    // 审核中的先记成已定时，和取链接时一样，等平台放出来再更新成已发布
+    return { ok: true, state: r.state === '已发布' ? 'published' : 'scheduled', detail: [wait ? '审核中' : r.state, r.label, r.privacy && `可见范围 ${r.privacy}`].filter(Boolean).join('，'), url: r.url };
+  }
+  return { ok: false, reason: `TikTok 点了「${want}」，但作品列表里没确认上（${rows ? names(rows) || '没有这一条' : '列表没读到'}）${asks.length ? `；页面弹出「${asks.join('」「')}」，没有点它` : ''}。请到页面上看一眼，不要再点第二次` };
+}

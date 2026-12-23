@@ -23,13 +23,15 @@ const FORMATS = {
   zh: { date: /^\d{4}年\d{1,2}月\d{1,2}日$/, clock: /^\d{2}:\d{2}$/, date0: '2026年12月23日', clock0: '00:00', tags: '标签' },
 };
 // 真实页面（2026-12-23）：日期框里按回车会自己关；日期框没开着时按 Esc，整个上传框就关了。keepPicker = 回车后日期框还开着
-function fakePage(lang, zone, { label = '', stuck = false, keepPicker = false } = {}) {
-  const F = FORMATS[lang]; let active = null, step = 'details', opened = false, picking = false, closed = false;
+// pub = 「公开」单选：open 进到这一步就看得到；folded 要先展开第一栏；gone 没有；dead 点了没反应
+function fakePage(lang, zone, { label = '', stuck = false, keepPicker = false, pub = 'open' } = {}) {
+  let folded = pub === 'folded' || pub === 'gone'; const F = FORMATS[lang]; let active = null, step = 'details', opened = false, picking = false, closed = false;
   class El { constructor(o = {}) { Object.assign(this, { innerText: '', attrs: {}, ...o }); } focus() { active = this; } select() {} click() { this.onclick && this.onclick(); } getClientRects() { return [1]; } getAttribute(k) { return this.attrs[k] ?? null; } dispatchEvent() {} }
   class Input extends El { get value() { return this._v || ''; } set value(v) { this._v = v; } }
   const file = new Input(), image = new Input({ accept: 'image/jpeg,image/png' }), boxes = [new El({ innerText: 'file name' }), new El()];
   const tagInput = new Input(), tags = [], kids = new El({ attrs: { 'aria-checked': 'false' }, onclick() { this.attrs['aria-checked'] = 'true'; } });
   const trigger = new El({ innerText: F.date0, onclick() { picking = true; dateIn.value = trigger.innerText; } }), dateIn = new Input(), clock = new Input(); clock.value = F.clock0; clock.shown = F.clock0;
+  const everyone = new El({ attrs: { 'aria-checked': 'false' }, onclick() { if (pub !== 'dead') this.attrs['aria-checked'] = 'true'; } }), unfold = new El({ onclick() { if (pub !== 'gone') folded = false; } });
   const review = new El({ onclick() { step = 'review'; } }), expand = new El({ onclick() { opened = true; } });
   const all = (sel) => {
     if (closed) return [];
@@ -40,10 +42,11 @@ function fakePage(lang, zone, { label = '', stuck = false, keepPicker = false } 
     throw new Error(`假页面不认识 ${sel}`);
   };
   const one = (sel) => closed ? null : ({ 'input[type=file][name=Filedata]': file, '#toggle-button': new El(), 'button[test-id=REVIEW]': review, 'tp-yt-paper-radio-button[name=VIDEO_MADE_FOR_KIDS_NOT_MFK]': kids,
+    'ytcp-uploads-dialog #privacy-radios [name=PUBLIC]': step === 'review' && !folded ? everyone : null, '#first-container-expand-button': step === 'review' ? unfold : null,
     '#second-container-expand-button': step === 'review' ? expand : null, '#datepicker-trigger': opened ? trigger : null }[sel] ?? (sel.includes(`aria-label="${F.tags}"`) ? tagInput : sel.includes('ytcp-datetime-picker input') && opened ? clock : null));
   const Zoned = function () { return { resolvedOptions: () => ({ timeZone: zone }) }; };
   const ctx = vm.createContext({ document: { querySelector: one, querySelectorAll: all }, getSelection: () => ({ selectAllChildren() {}, collapseToEnd() {} }), Event: class {}, Intl: { DateTimeFormat: Zoned } });
-  return { ctx, boxes, tags, kids, trigger, clock, image, file, state: () => ({ picking, closed }),
+  return { ctx, boxes, tags, kids, everyone, trigger, clock, image, file, state: () => ({ picking, closed }),
     uploaded() {}, type(t) { if (active === tagInput) active.value = t; else if (active instanceof Input) active.value = t; else active.innerText = t; },
     key(k) {
       if (k === 'Escape') { if (picking) picking = false; else closed = true; }
@@ -105,6 +108,16 @@ test('竖版短片：没有封面、没有定时、没有标签和说明也能�
   const r = await fill({ title: 'Quick tip' }, null);
   assert.deepEqual(r.fail, []); assert.equal(page.image.files, undefined); assert.equal(page.file.files[0], '/v/short.mp4');
   assert.ok(r.note.some(n => n.includes('没有 16:9 封面')));
+});
+
+test('没有定时：选「公开」；第一栏收着就先展开；选不上就停下写明', async () => {
+  for (const lang of ['en', 'zh']) for (const pub of ['open', 'folded']) {
+    page = fakePage(lang, LA, { pub }); const r = await fill({ title: 'Quick tip' }, null);
+    assert.deepEqual(r.fail, [], `${lang} ${pub}`); assert.equal(page.everyone.attrs['aria-checked'], 'true', `${lang} ${pub}`); assert.equal(page.kids.attrs['aria-checked'], 'true');
+  }
+  page = fakePage('en', LA, { pub: 'gone' }); assert.match((await fill({ title: 'Quick tip' }, null)).fail.join(), /找不到「公开」选项/);
+  page = fakePage('en', LA, { pub: 'dead' }); assert.match((await fill({ title: 'Quick tip' }, null)).fail.join(), /「公开」没选上/);
+  page = fakePage('en', LA); assert.deepEqual((await fill(COPY, '2026-12-25T18:00:00-08:00')).fail, []); assert.equal(page.everyone.attrs['aria-checked'], 'false', '有定时就不选公开');
 });
 
 test('有封面照旧上传缩略图', async () => {

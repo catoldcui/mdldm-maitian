@@ -1,20 +1,37 @@
 import { evaluate, setFiles, sleep, waitFor, insertText, pressKey, typeLines, focusSelectAll, setValue } from '../cdp.js';
 import { checkTitle } from './common.js';
 import { wallTime, dateLike, clockLike, pickZone } from '../../../src/when.mjs';
-import { YT_SCHEDULE, YT_TIME_INPUT, ytCheckSchedule, ytList, ytSame } from '../../../src/youtube-studio.mjs';
+import { YT_SCHEDULE, YT_TIME_INPUT, YT_DONE, ytCheckSchedule, ytList, ytSame } from '../../../src/youtube-studio.mjs';
 
 const BOX = (i) => `[...document.querySelectorAll('#textbox[contenteditable]')][${i}]`;
 const TAG_INPUT = `document.querySelector('input[aria-label="标签"], input[aria-label="Tags"]')`;
 
-// 定时发布在最后一步「公开范围」里；要先回答「是否面向儿童」才能往后走
-async function schedule(ctx) {
+// 定时和公开都在最后一步「公开范围」里；要先回答「是否面向儿童」才能往后走
+async function toVisibility(ctx) {
   const T = ctx.tabId;
   await evaluate(T, `(()=>{const r=document.querySelector('tp-yt-paper-radio-button[name=VIDEO_MADE_FOR_KIDS_NOT_MFK]'); if(r && r.getAttribute('aria-checked')!=='true') r.click(); return 1})()`);
-  ctx.note('已选「不，内容不是面向儿童的」（定时发布要先回答这一项），如果不对请改');
+  ctx.note('已选「不，内容不是面向儿童的」（往后走要先回答这一项），如果不对请改');
   await sleep(800);
   await evaluate(T, `document.querySelector('button[test-id=REVIEW]').click()`);
-  if (!await waitFor(T, `!!document.querySelector('#second-container-expand-button')`, 10000)) { ctx.fail('没进到「公开范围」这一步'); return; }
+  if (!await waitFor(T, `!!document.querySelector('#second-container-expand-button')`, 10000)) { ctx.fail('没进到「公开范围」这一步'); return false; }
   await sleep(800);
+  return true;
+}
+
+// 没有定时：选「公开」，右下角的按钮才会变成「发布 / Publish」
+async function goPublic(ctx) {
+  const T = ctx.tabId, R = `document.querySelector('ytcp-uploads-dialog #privacy-radios [name=PUBLIC]')`;
+  if (!await toVisibility(ctx)) return;
+  if (!await evaluate(T, `!!${R}`)) await evaluate(T, `(()=>{const b=document.querySelector('#first-container-expand-button'); if(b) b.click(); return 1})()`);
+  if (!await waitFor(T, `!!${R}`, 5000)) { ctx.fail('找不到「公开」选项，请在页面上手动选公开范围'); return; }
+  await evaluate(T, `(()=>{const r=${R}; if(r.getAttribute('aria-checked')!=='true') r.click(); return 1})()`);
+  if (await waitFor(T, `${R}.getAttribute('aria-checked')==='true'`, 3000)) ctx.log('公开范围：公开');
+  else ctx.fail('「公开」没选上，请在页面上手动选公开范围');
+}
+
+async function schedule(ctx) {
+  const T = ctx.tabId;
+  if (!await toVisibility(ctx)) return;
   if (!await evaluate(T, `!!document.querySelector('#datepicker-trigger')`)) await evaluate(T, `document.querySelector('#second-container-expand-button').click()`);
   if (!await waitFor(T, `!!document.querySelector('#datepicker-trigger')`, 5000)) { ctx.fail('「安排时间」没有展开'); return; }
   await sleep(600);
@@ -91,11 +108,10 @@ export default {
       }
     }
     if (ctx.schedule) await schedule(ctx);
-    else ctx.note('还需要你选「是否面向儿童」（必填）和公开范围');
+    else await goPublic(ctx);
   },
 
-  // 上传对话框被关掉时（第 4 期 2026-11-13），对话框里的进度条没了，改看右下角的上传进度浮窗，否则会一直等 4 小时
-  uploadDone: `(()=>{const p=document.querySelector('ytcp-video-upload-progress'); const t=(p&&p.offsetParent?p.innerText:'')||((document.querySelector('ytcp-multi-progress-monitor')||{}).innerText||''); return /上传完毕|Upload complete|处理|Processing|检查完毕|Checks complete/.test(t) && !/正在上传|Uploading/.test(t)})()`,
+  uploadDone: YT_DONE,
 
   // 发布后回传链接：Studio 内容列表（Videos 和 Shorts 两个标签页），同名的跳过草稿
   links: {

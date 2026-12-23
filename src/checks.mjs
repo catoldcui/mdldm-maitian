@@ -3,7 +3,7 @@ import { evaluate, withTab, sleep, click } from './driver.mjs';
 import { SITE } from './site.mjs';
 import { timezone } from './timezone.mjs';
 import { parseDate, PAGE_ZONE, pageWall } from './when.mjs';
-import { ytList, ytSame, ytCheckSchedule, YT_SCHEDULE, YT_SCHEDULE_BTN, YT_PUBLISH_BTN } from './youtube-studio.mjs';
+import { ytList, ytSame, ytCheckSchedule, ytDraft, ytSettled, ytTimed, YT_SCHEDULE, YT_FORM, YT_BUTTONS, YT_MODALS, YT_SCHEDULE_BTN, YT_PUBLISH_BTN } from './youtube-studio.mjs';
 
 const firstLine = (t) => t.split('\n')[0].trim();
 
@@ -68,40 +68,47 @@ export async function ytRows(title) {
   }, { wait: 5000 });
 }
 
-// YouTube：上传对话框还开着、定时回读一致时，点一次「预定」
-export async function ytSubmit(tabId, title, scheduleIso) {
-  const D = `document.querySelector('ytcp-uploads-dialog')`;
-  if (!await evaluate(tabId, `!!${D}`).catch(() => false)) {
+// YouTube：标题、上传完成、定时、查重都对得上时，点一次「预定」或「发布」。点之前先调 onClick 记下「点过了」，之后不管结果如何都不再点
+export async function ytSubmit(tabId, title, scheduleIso, onClick) {
+  const want = scheduleIso ? '预定 / Schedule' : '发布 / Publish', no = (m) => ({ ok: false, reason: `YouTube ${m}，没点` });
+  const hit = (row, note) => ({ ok: true, state: ytTimed(row) ? 'scheduled' : 'published', detail: `${row.replace(/ https:\S+/, '')}${note}`, url: (row.match(/https:\S+/) || [])[0] });
+  // 查重要另开页面，先做；表单最后读，读完马上点
+  const rows = await ytRows(title).catch(() => null), listed = rows ? rows.join(' / ') || '没有这一条' : '没读到';
+  const f = await evaluate(tabId, YT_FORM).catch(() => null);
+  if (!f) {
     // 第 4 期（2026-11-13）：对话框关了但定时已经保存成「已排定时间」，先看 Studio 列表再下结论
-    const rows = await ytRows(title).catch(() => null);
-    if (rows && rows.length === 1 && /已安排|定时|首播/.test(rows[0]) && !/草稿|待处理/.test(rows[0])) return { ok: true, state: 'scheduled', detail: `${rows[0].replace(/ https:\S+/, '')}（上传对话框已关，Studio 列表核对）`, url: (rows[0].match(/https:\S+/) || [])[0] };
-    return { ok: false, reason: `YouTube 上传对话框已经关了，Studio 里是「${rows ? rows.join(' / ') : '没读到'}」；是草稿的话要点「编辑草稿」重新设定时` };
+    if (ytSettled(rows) && ytTimed(rows[0])) return hit(rows[0], '（上传对话框已关，Studio 列表核对）');
+    return no(`上传对话框已经关了，Studio 里是「${listed}」；是草稿的话要点「编辑草稿」重新设定时`);
   }
+  const [b = { text: '', off: true }] = f.buttons;
+  if (f.buttons.length !== 1 || b.off || !(scheduleIso ? YT_SCHEDULE_BTN : YT_PUBLISH_BTN).test(b.text)) {
+    // 第 48 期：按钮是「保存」但视频其实已经公开了。Studio 列表里确实已公开 / 已定时就记下来，不算失败
+    if (ytSettled(rows)) return hit(rows[0], `（提交按钮是「${b.text}」，Studio 列表核对）`);
+    return no(`提交按钮有 ${f.buttons.length} 个，是「${b.text}」${b.off ? '（点不了）' : ''}，不是唯一可点的「${want}」；Studio 里是「${listed}」`);
+  }
+  if (!rows) return no('Studio 列表没读到，不知道有没有重复');
+  if (rows.length > 1 || rows.some(r => !ytDraft(r))) return no(`Studio 里已有：${listed}`);
+  if (!f.done) return no('视频还没传完');
+  if (!f.titles.some(t => t.replace(/\s+/g, '') === title.replace(/\s+/g, ''))) return no(`页面上的标题是「${f.titles[0] || '没读到'}」，和 publish.json 不一致`);
+  if (f.modals.length) return no(`页面上开着弹窗「${f.modals.join('」「')}」`);
   if (scheduleIso) {
     const r = ytCheckSchedule(await evaluate(tabId, YT_SCHEDULE), Date.parse(scheduleIso), timezone());
-    if (!r.ok) return { ok: false, reason: `YouTube ${r.msg}` };
+    if (!r.ok) return no(r.msg);
   }
-  const btn = await evaluate(tabId, `(()=>{const b=${D}.querySelector('#done-button');return b?b.innerText.trim()+'|'+(b.hasAttribute('disabled')||b.getAttribute('aria-disabled')==='true'):''})()`);
-  const want = scheduleIso ? '预定 / Schedule' : '发布 / Publish', [label, off] = btn.split('|');
-  if (off !== 'false' || !(scheduleIso ? YT_SCHEDULE_BTN : YT_PUBLISH_BTN).test(label)) {
-    // 第 48 期：按钮是「保存」但视频其实已经公开了。先看 Studio 列表，确实已公开 / 已定时就记下来，不算失败
-    const rows = await ytRows(title).catch(() => null);
-    if (rows && rows.length === 1 && /已安排|定时|首播|公开/.test(rows[0]) && !/草稿|待处理|不公开|私享/.test(rows[0])) return { ok: true, state: /已安排|定时|首播/.test(rows[0]) && scheduleIso ? 'scheduled' : 'published', detail: `${rows[0].replace(/ https:\S+/, '')}（提交按钮是「${btn}」，Studio 列表核对）`, url: (rows[0].match(/https:\S+/) || [])[0] };
-    return { ok: false, reason: `YouTube 提交按钮状态是「${btn}」，不是可点的「${want}」，没点；Studio 里是「${rows ? rows.join(' / ') : '没读到'}」` };
-  }
-  await evaluate(tabId, `${D}.querySelector('#done-button').click()`);
+  onClick();
+  await evaluate(tabId, `(${YT_BUTTONS}[0].click(), 1)`);
   await sleep(8000);
-  const text = await evaluate(tabId, `document.body.innerText`).catch(() => '');
-  const link = (text.match(/https:\/\/youtu\.be\/[\w-]+/) || [''])[0];
+  const link = ((await evaluate(tabId, `document.body.innerText`).catch(() => '')).match(/https:\/\/youtu\.be\/[\w-]+/) || [''])[0];
   // Studio 列表刷新慢：点完常常还显示「待处理」（2026-11-15 麦田开源这期），每 30 秒查一次，最多 3 分钟
-  let rows = null;
+  let now = null;
   for (let i = 0; i < 7; i++) {
     if (i) await sleep(30000);
-    rows = await ytRows(title).catch(() => null);
-    if (rows && rows.length === 1 && /已安排|定时|公开|首播/.test(rows[0]) && !/待处理|草稿/.test(rows[0])) return { ok: true, state: scheduleIso ? 'scheduled' : 'published', detail: rows[0].replace(/ https:\S+/, ''), url: link || (rows[0].match(/https:\S+/) || [])[0] };
-    if (rows && rows.length > 1) break;   // 多了一条，别再等，交给人看
+    now = await ytRows(title).catch(() => null);
+    if (ytSettled(now) && ytTimed(now[0]) === !!scheduleIso) { const r = hit(now[0], ''); return { ...r, url: link || r.url }; }
+    if (now && now.length > 1) break;   // 多了一条，别再等，交给人看
   }
-  return { ok: false, reason: `YouTube 点了「${want}」，但 Studio 里的状态没确认上（${rows ? rows.length + ' 条：' + rows.join(' / ') : '列表没读到'}），请人工看一眼，不要重复提交` };
+  const asks = await evaluate(tabId, YT_MODALS).catch(() => []);
+  return { ok: false, reason: `YouTube 点了「${want}」，但 Studio 里的状态没确认上（${now ? now.length + ' 条：' + now.join(' / ') : '列表没读到'}）${asks.length ? `；页面弹出「${asks.join('」「')}」，没有点它` : ''}。请到页面上看一眼，不要再点第二次` };
 }
 
 // 知识站：同标题课程数量和状态

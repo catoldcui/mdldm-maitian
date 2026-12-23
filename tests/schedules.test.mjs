@@ -68,6 +68,14 @@ test('a once-daily sweep just before link eligibility can retrieve it the next d
   assert.equal(linkCheckDue(at(5, '08:00'), at(3, '08:00'), 0, next), false);
 });
 
+test('定在两周以后的，到点之后照样去取链接；再过两周就不查了', () => {
+  const created = at('01', '10:00'), schedule = at(21, '18:00');
+  assert.equal(linkCheckDue(schedule, created, 0, at(20, '10:00')), false);
+  assert.equal(linkCheckDue(schedule, created, 0, at(21, '18:10')), true);
+  assert.equal(linkCheckDue(schedule, created, 0, schedule + 15 * 86400e3), false);
+  assert.equal(linkCheckDue(0, created, 0, at(16, '10:00')), false, '没有定时的仍从创建算起');
+});
+
 test('an atomic external config save wakes a sleeping schedule in the daemon process', async t => {
   const configFile = process.env.MAITIAN_CONFIG;
   const now = at(24, '13:00');

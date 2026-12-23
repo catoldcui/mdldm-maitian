@@ -15,8 +15,8 @@
   "nasUrl": "smb://<用户名>@<NAS 地址>/<共享名>",
 
   "batches": [["bilibili", "douyin"], ["xhs", "channels"], ["zsz", "x"], ["youtube", "tiktok"], ["instagram", "threads"]],
-  "auto": ["zsz", "x", "instagram", "threads"],
-  "manual": ["bilibili", "douyin", "xhs", "channels", "youtube", "tiktok"],
+  "auto": ["zsz", "x", "instagram", "threads", "youtube", "tiktok"],
+  "manual": ["bilibili", "douyin", "xhs", "channels"],
 
   "keepAlive": ["channels"],
   "keepAliveMinutes": 60,

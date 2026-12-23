@@ -48,8 +48,9 @@ function fixture(t) {
     export async function checkLogin(ids) { call('checkLogin', ids); const login = JSON.parse(process.env.TEST_LOGIN || '{}'); return Object.fromEntries(ids.map((id) => [id, login[id] || { ok: true }])); }
     export async function links() { return {}; }
     export async function openForLogin() {}
-    export async function runBatch(project, batch) {
+    export async function runBatch(project, batch, onState) {
       call('runBatch', batch);
+      if (process.env.TEST_FILLED) { const out = batch.map((id, i) => ({ id, status: '待你发布', logs: [], tabId: i + 1 })); out.forEach(onState); return out; }
       if (process.env.TEST_WAIT) while (!fs.existsSync(process.env.TEST_RELEASE)) await new Promise((r) => setTimeout(r, 15));
       return {};
     }
@@ -69,10 +70,8 @@ function fixture(t) {
     export const threadsExisting = async () => one('threads', null);
     export const zszCourses = async () => one('zsz', []);
     export const douyinTopics = async () => [];
-    export const xSubmit = async () => ({ ok: false, reason: 'no' });
-    export const ytSubmit = async () => ({ ok: false, reason: 'no' });
-    export const igSubmit = async () => ({ ok: false, reason: 'no' });
-    export const threadsSubmit = async () => ({ ok: false, reason: 'no' });
+    const submitted = (id) => async () => { (await import('node:fs')).appendFileSync(process.env.TEST_CALLS, JSON.stringify({ name: 'submit', args: [id] }) + '\\n'); return { ok: false, reason: 'no' }; };
+    export const xSubmit = submitted('x'), ytSubmit = submitted('youtube'), igSubmit = submitted('instagram'), threadsSubmit = submitted('threads');
   `);
   const env = { ...process.env, MAITIAN_CONFIG: config, MAITIAN_DB: path.join(dir, 'hub.db'), TEST_CALLS: calls, TEST_RELEASE: release, HUB_NO_WEB: '1', NODE_NO_WARNINGS: '1' };
   const children = [];
@@ -122,6 +121,26 @@ test('a failed online duplicate check holds the platform instead of uploading', 
   assert.match(tasks.youtube.detail, /Studio 列表没读到/);
   assert.equal(tasks.bilibili.state, 'pending');
   assert.equal(run.out.includes('secret-key'), false);
+});
+
+test('publish:false stops the submit step for every platform that would submit on its own', async (t) => {
+  const f = fixture(t), ids = ['x', 'youtube', 'instagram', 'threads'], submits = () => f.calls().filter((c) => c.name === 'submit').map((c) => c.args[0]).sort();
+  const dir = project(f, Object.fromEntries(ids.map((id) => [id, { ...PLATFORMS[id], publish: false }])));
+  const held = await f.start(['run', dir], { TEST_FILLED: '1' }).done;
+  assert.equal(held.code, 0, held.err + held.out); assert.deepEqual(submits(), []);
+  for (const row of f.tasks()) { assert.equal(row.state, 'awaiting_user', row.platform); assert.match(row.detail, /^说了先不发布/, row.platform); }
+  const go = await f.start(['run', project(f, Object.fromEntries(ids.map((id) => [id, PLATFORMS[id]])), 'ep2')], { TEST_FILLED: '1' }).done;
+  assert.equal(go.code, 0, go.err + go.out); assert.deepEqual(submits(), [...ids].sort());
+});
+
+test('publish:false on the course site means it never starts, because uploading there is publishing', async (t) => {
+  const f = fixture(t);
+  const dir = project(f, { bilibili: { title: 'b' }, zsz: { title: '课', publish: false } });
+  const run = await f.start(['run', dir]).done;
+  assert.equal(run.code, 0, run.err + run.out);
+  assert.deepEqual(batchesOf(f), [['bilibili']]);
+  const zsz = f.tasks().find((row) => row.platform === 'zsz');
+  assert.equal(zsz.state, 'awaiting_user'); assert.match(zsz.detail, /说了先不发布.*没有开始/);
 });
 
 test('a clean duplicate check still uploads, and a real hit does not', async (t) => {

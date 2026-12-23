@@ -13,7 +13,7 @@ export const PLATFORMS = {
   x: { name: 'X', fields: { text: [1, 25000] }, links: true },
   instagram: { name: 'Instagram', fields: { caption: [1, 2200] }, links: true, maxHashtags: 30, maxSec: 1200 },
   // TikTok 网页上传的限制（2026-12-22）：
-  //   文案 4000 字、话题 50 个、定时 5 分钟一格、最早 15 分钟后、最远 10 天（部分账号 30 天）：来自 TikTok 公开的前端脚本，帮助页没读到，未在真实发布里核实；
+  //   文案 4000 字、话题 50 个、定时 5 分钟一格、最早 15 分钟后、最远 10 天、部分账号 30 天：来自 TikTok 公开的前端脚本；真实页面上试过的一个账号是 30 天（2026-12-23）；
   //   最长 60 分钟、最大 30 GB、MP4 或 MOV：上传页上写着的文字，各账号可能不同，所以只提醒。文件大小这里读不到，不查。
   tiktok: { name: 'TikTok', fields: { caption: [1, 4000] }, links: true, maxHashtags: 50, warnSec: 3600, minuteStep: 5, warnDays: 10 },
   ...extraSpecs,
@@ -46,6 +46,9 @@ export function validate(b, files = null) {
     else if (t < now + 2 * 3600e3) errors.push(`定时发布要晚于现在 2 小时以上：${b.schedule}`);
     else if (t > now + 14 * 86400e3) errors.push(`定时发布最多 14 天以内：${b.schedule}`);
   }
+
+  // 写成 "no"、0 这类值中控会当成不发布，但多半是写错了，先说出来
+  for (const [tag, o] of [['整期', b], ...Object.entries(b.platforms || {})]) if (o.publish !== undefined && typeof o.publish !== 'boolean') errors.push(`${(PLATFORMS[tag] || {}).name || tag}：publish 只能写 true 或 false`);
 
   for (const [id, p] of Object.entries(b.platforms || {})) {
     const spec = PLATFORMS[id];
@@ -89,7 +92,7 @@ export function validate(b, files = null) {
     if (spec.maxSec && b.durationSec > spec.maxSec) errors.push(`${tag}：视频 ${Math.round(b.durationSec / 60)} 分钟，网页上传最长 ${spec.maxSec / 60} 分钟`);
     if (spec.warnSec && b.durationSec > spec.warnSec) warnings.push(`${tag}：视频 ${Math.round(b.durationSec / 60)} 分钟，上传页写的上限是 ${spec.warnSec / 60} 分钟`);
     if (b.schedule && spec.minuteStep && Math.floor(Date.parse(b.schedule) / 60000) % spec.minuteStep) errors.push(`${tag}：定时的分钟只能是 ${spec.minuteStep} 的整数倍：${b.schedule}`);
-    if (b.schedule && spec.warnDays && Date.parse(b.schedule) > Date.now() + spec.warnDays * 86400e3) warnings.push(`${tag}：定时超过 ${spec.warnDays} 天，多数账号在网页上选不到，填写时会停下来`);
+    if (b.schedule && spec.warnDays && Date.parse(b.schedule) > Date.now() + spec.warnDays * 86400e3) warnings.push(`${tag}：定时超过 ${spec.warnDays} 天，有的账号选不到（有的能定到 30 天），选不到填写时会停下来`);
     if (id === 'tiktok') {
       if (/https?:\/\//.test(all)) warnings.push('TikTok：文案里的链接点不了，可以改成「主页简介里的链接」');
       for (const d of p.disclosure || []) if (!['your_brand', 'branded_content'].includes(d)) errors.push(`TikTok：不认识的内容披露「${d}」，只能是 your_brand 或 branded_content`);
