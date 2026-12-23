@@ -41,6 +41,8 @@ export function checkComment(pj, nameOf = (id) => id) {
   if (!got.length) warnings.push('评论：写了 comment，但没有链接，或这一期没有 YouTube 和 TikTok，不会发评论');
   else warnings.push('评论：YouTube Shorts 评论里的链接点不开，TikTok 评论里的一般也只是文字，看的人要自己复制');
   for (const [id, c] of got) if (id === 'tiktok' && [...c.body].length > TIKTOK_MAX) warnings.push(`TikTok：评论 ${[...c.body].length} 字，网页评论框一般最多 ${TIKTOK_MAX} 字。写不全的话不会发`);
+  // 2026-12-23 真实页面上：只有链接的评论发完看不到，评论接口标着「有被折叠的」；文字加链接的都在。这是从两条视频推断的，不是平台公布的规则，所以只提醒，不拦
+  for (const [id, c] of got) if (id === 'tiktok' && c.body === c.link) warnings.push('TikTok：评论只有链接、没有文字，可能被平台折叠，别人看不到。建议加一句评论文字');
   return { errors, warnings };
 }
 

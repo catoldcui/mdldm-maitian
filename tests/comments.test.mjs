@@ -45,6 +45,16 @@ test('校验：链接只收 http/https，写给别的平台报错，文字只能
   assert.match(V({ link: LINK, text: 'a'.repeat(150) }).warnings.join(), /TikTok：评论 \d+ 字/); assert.ok(!V({ link: LINK, text: 'a'.repeat(120) }).warnings.some(w => /TikTok：评论/.test(w)));
 });
 
+test('校验：TikTok 的评论只有链接时提醒加文字，不拦；别家不提醒', () => {
+  const P = { youtube: { title: 'x', covers: [] }, tiktok: { caption: 'x', covers: [] } }, bare = (r) => { assert.deepEqual(r.errors, []); return r.warnings.filter(w => /只有链接、没有文字/.test(w)); };
+  const V = (comment, tiktok = {}, base = P) => validate({ version: 1, video: 'a.mp4', comment, platforms: { ...base, ...(base.tiktok ? { tiktok: { ...base.tiktok, ...tiktok } } : {}) } });
+  for (const text of [undefined, '', '  ']) assert.match(bare(V({ link: LINK, ...(text === undefined ? {} : { text }) })).join(), /^TikTok：/, JSON.stringify(text));
+  assert.equal(bare(V({ link: LINK, text: 'Full guide:' })).length, 0);
+  assert.equal(bare(V({ link: LINK }, { comment: { text: 'Full guide:' } })).length, 0, 'TikTok 那一节单独写了文字');
+  assert.equal(bare(V({ link: LINK, text: 'Full guide:' }, { comment: { text: '' } })).length, 1, 'TikTok 那一节把文字清空了');
+  assert.equal(bare(V({ link: LINK }, {}, { youtube: P.youtube })).length, 0, '只发 YouTube');
+});
+
 test('认视频编号，认同一个链接', () => {
   for (const u of ['https://youtu.be/ab-C_1', 'https://www.youtube.com/watch?v=ab-C_1', 'https://www.youtube.com/watch?t=5&v=ab-C_1', 'https://www.youtube.com/shorts/ab-C_1?x=1']) assert.equal(videoKey('youtube', u), 'ab-C_1', u);
   assert.equal(videoKey('tiktok', 'https://www.tiktok.com/@a.b/video/7100?x=1'), '7100');

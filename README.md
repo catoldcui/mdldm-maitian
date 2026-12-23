@@ -202,7 +202,7 @@ node src/hub.mjs sync 工程目录名 --only youtube,tiktok
 > 评论文字：Full guide:
 ```
 
-- 「评论文字」可以不写，不写就只发链接。发出去的是「Full guide: https://example.com/guide」这样一行。
+- 「评论文字」可以不写，不写就只发链接。发出去的是「Full guide: https://example.com/guide」这样一行。**发 TikTok 的建议写**：只有链接的评论可能被平台折叠，别人看不到（从两条视频推断的，不是平台公布的规则）。校验会提醒，不拦。
 - 只给一家发，或两家用不同的链接：在 YouTube 或 TikTok 那一节里写一行「`**评论链接：** https://…`」，文字写「`**评论文字：** …`」。这里写了的盖过头部的。
 - 直接改 `publish.json` 也可以：最外层或 `platforms.youtube`、`platforms.tiktok` 里写 `"comment": { "link": "https://…", "text": "可选" }`。
 - 链接只收 `http://` 和 `https://` 开头的。写给国内平台、X、Instagram、Threads，校验会报错。
@@ -223,7 +223,7 @@ node src/hub.mjs comment 工程目录名
 
 评论发没发成都不影响视频的发布状态，用 `node src/hub.mjs status 工程目录名` 能看到。麦田不置顶、不点赞、不回复、不删评论。
 
-真实页面上的情况（2026-12-23，各试一次，都是只有链接的评论）：YouTube 发出去了，回页面看到了。**TikTok 点了发送，评论没出现**，页面也没弹窗，原因还没查出来；用 TikTok 的，发完请到视频下面看一眼。
+真实页面上的情况（2026-12-23，各试一次，都是只有链接的评论）：YouTube 发出去了，回页面看到了。**TikTok 点了发送，页面上看不到这条评论**，也没弹窗，多半是被平台折叠了（评论接口的返回里标着有折叠的评论）；用 TikTok 的，发完请到视频下面看一眼。
 
 ### 先不发布
 
