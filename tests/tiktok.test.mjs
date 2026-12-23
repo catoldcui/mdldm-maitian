@@ -62,7 +62,7 @@ const { default: tiktok } = await import('../engine/lib/platforms/tiktok.js');
 // 假上传页：kind = new | new12 | old。点击按「横坐标 = 元素编号」命中，和真实鼠标点击走同一条路
 // modals = 选「定时」后弹出的窗口 [标题, 按钮…]；点了同意按钮之后，opens 决定定时面板出不出来。noTag = 联想列表里没有的话题
 // start = 面板打开时选中的日期；days = 能选到几天以后；tour = 新功能导览的遮罩还在，会吃掉真实鼠标的第一下；picking = 日期下拉已经开着、还翻到了别的月
-function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = true, priv = false, shift = 0, reset = false, noTag = [], start = { y: 2026, m: 12, d: 23 }, days: reach = 400, tour = false, picking = false, dateText = '' } = {}) {
+function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = true, priv = false, shift = 0, reset = false, noTag = [], start = { y: 2026, m: 12, d: 23 }, days: reach = 400, tour = false, picking = false, dateText = '', grey = -1 } = {}) {
   const els = []; let active = null, picker = false, open = '', month = picking ? { y: 2027, m: 3 } : { ...start }, posted = 0, popup = false, shown = []; const pressed = [];
   const el = (o = {}) => { const e = Object.defineProperties({ innerText: '', getAttribute: () => null, getClientRects: () => [1], scrollIntoView() {}, getBoundingClientRect: () => ({ x: els.indexOf(e), y: 0, width: 0, height: 0 }), focus() { active = e; }, click() { e.onclick && e.onclick(); }, dispatchEvent(v) { if (v.type === 'click') e.click(); }, querySelector: (s) => e.querySelectorAll(s)[0] || null, querySelectorAll: () => [] }, Object.getOwnPropertyDescriptors(o)); els.push(e); return e; };
   const st = { date: { ...start }, hh: 0, mm: 30, caption: '', disclosed: false, boxes: [false, false], files: null, tags: [] };
@@ -92,7 +92,7 @@ function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = tr
     return s === '.DatePicker__day' ? all : s === '.DatePicker__day[data-outside="false"]' ? all.slice(1, -2) : [];
   } });
   const timePop = el({ querySelectorAll: (s) => s === '[role=listbox]' ? (h12 ? [hours, mins, mer] : [hours, mins]) : [] });
-  const col = (vals, set) => { const o = vals.map((v, i) => el({ innerText: String(v), onclick() { set(v, i); if (reset) st.date = { ...start }; } })); return el({ opts: o, querySelectorAll: () => o }); };
+  const col = (vals, set) => { const o = vals.map((v, i) => el({ innerText: String(v), getAttribute: (a) => a === 'data-disabled' ? String(+v === grey) : null, onclick() { set(v, i); if (reset) st.date = { ...start }; } })); return el({ opts: o, querySelectorAll: () => o }); };
   const range = (n, step = 1, from = 0) => Array.from({ length: n }, (_, i) => p2(i * step + from));
   const hours = h12 ? col(range(12, 1, 1), (v) => { st.hh = +v % 12 + (st.hh >= 12 ? 12 : 0); }) : col(range(24), (v) => { st.hh = +v; }), mins = col(range(12, 5), (v) => { st.mm = +v; }), mer = col(['AM', 'PM'], (_, i) => { st.hh = st.hh % 12 + i * 12; });
   const sw = el({ onclick() { st.disclosed = !st.disclosed; } }), checks = [0, 1].map(i => el({ get checked() { return st.boxes[i]; }, onclick() { st.boxes[i] = !st.boxes[i]; } }));
@@ -162,6 +162,7 @@ test('新版定时：导览遮罩盖着页面、下拉本来就开着、选中�
   for (const [name, o, iso, date] of [
     ['有遮罩', { tour: true }, '2026-12-29T18:00:00-08:00', { y: 2026, m: 12, d: 29 }],
     ['选中的是下个月，要往回翻', { start: { y: 2027, m: 1, d: 3 } }, '2026-12-29T18:00:00-08:00', { y: 2026, m: 12, d: 29 }],
+    ['一月的日历前面还带着 12 月 31 日', {}, '2027-01-31T18:00:00-08:00', { y: 2027, m: 1, d: 31 }],
     ['选中的是下个月，同月另一天', { start: { y: 2027, m: 1, d: 3 } }, '2027-01-08T18:00:00-08:00', { y: 2027, m: 1, d: 8 }],
   ]) {
     page = fakePage(o); const r = await fill({ caption: 'Hi' }, iso);
@@ -175,6 +176,8 @@ test('新版定时：超出能选的天数、日期读不懂，停下写明，�
   page = fakePage({ days: 30 }); let r = await fill({ caption: 'Hi' }, '2027-01-25T09:05:00-08:00');
   assert.equal(r.fail.length, 1); assert.match(r.fail[0], /^日历里选不到 2027-1-25/); assert.deepEqual(page.st.date, { y: 2026, m: 12, d: 23 }); assert.deepEqual(page.open, []);
   page = fakePage({ days: 30 }); r = await fill({ caption: 'Hi' }, '2027-01-22T09:05:00-08:00'); assert.deepEqual(r.fail, []);
+  page = fakePage({ grey: 18 }); r = await fill({ caption: 'Hi' }, '2026-12-29T18:00:00-08:00');   // 灰掉的钟点只标了 data-disabled
+  assert.match(r.fail.join(), /^时间列表里选不到 18:00/); assert.equal(page.st.hh, 0); assert.deepEqual(page.open, []);
   page = fakePage({ dateText: '12/23/2026' }); r = await fill({ caption: 'Hi' }, '2026-12-29T18:00:00-08:00');
   assert.match(r.fail.join(), /认不出页面上的日期「12\/23\/2026」/); assert.deepEqual(page.st.date, { y: 2026, m: 12, d: 23 });
 });
