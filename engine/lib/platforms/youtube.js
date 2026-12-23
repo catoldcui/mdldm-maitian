@@ -33,7 +33,8 @@ async function schedule(ctx) {
     if (!await evaluate(T, `(()=>{const i=${DI}; if(!i) return false; i.focus(); i.select(); return true})()`)) { ctx.fail('找不到日期输入框，定时没有填，请手动设置'); return; }
     await insertText(T, dateText); await sleep(300);
     await pressKey(T, 'Enter'); await sleep(600);
-    await pressKey(T, 'Escape'); await sleep(400);
+    // 回车后日期框会自己关。这时再按 Esc 会把整个上传框关掉（2026-12-23 真实页面），所以还开着才按
+    if (await evaluate(T, `!!${DI}`)) { await pressKey(T, 'Escape'); await sleep(400); }
   }
   await evaluate(T, `(()=>{const i=${YT_TIME_INPUT}; i.focus(); i.select(); return 1})()`);
   await insertText(T, clockText); await sleep(300);

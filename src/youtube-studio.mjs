@@ -1,9 +1,10 @@
 // YouTube Studio 页面读法：作品列表、状态词、定时面板。中文和英文界面都认。
 // 引擎的 youtube 适配器和中控的查重、核对、数据采集共用；这里不碰浏览器，页面表达式交给调用方去执行。
 //
-// 真实页面核对情况（2026-12-22，英文界面，只读）：
-//   已核对：两个列表标签页的地址、ytcp-video-row 及各格的 class、空列表的 .no-content、「Public」「Published」两个词。
-//   未核对：定时面板（#datepicker-trigger、时间输入框、时区标签）、Draft / Scheduled / Private / Unlisted 行的实际文字。
+// 真实页面核对情况（2026-12-23，英文界面，太平洋时区）：
+//   已核对：两个列表标签页的地址、ytcp-video-row 及各格的 class、空列表的 .no-content、「Public」「Published」「Draft」三个词；
+//          草稿行没有视频链接、日期格是空的；定时面板（日期、时间、时区标签「… (GMT-0800)」）和提交按钮「Schedule」。
+//   未核对：Scheduled / Private / Unlisted 行的实际文字（要真的提交过才有）。
 import { pickZone, checkWall } from './when.mjs';
 
 // 竖版短片在单独的 Shorts 标签页，不在 Videos 里：两个都要看

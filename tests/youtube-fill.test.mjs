@@ -22,8 +22,9 @@ const FORMATS = {
   en: { date: /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/, clock: /^\d{1,2}:\d{2} (AM|PM)$/, date0: 'Dec 23, 2026', clock0: '12:00 AM', tags: 'Tags' },
   zh: { date: /^\d{4}年\d{1,2}月\d{1,2}日$/, clock: /^\d{2}:\d{2}$/, date0: '2026年12月23日', clock0: '00:00', tags: '标签' },
 };
-function fakePage(lang, zone, { label = '', stuck = false } = {}) {
-  const F = FORMATS[lang]; let active = null, step = 'details', opened = false, picking = false;
+// 真实页面（2026-12-23）：日期框里按回车会自己关；日期框没开着时按 Esc，整个上传框就关了。keepPicker = 回车后日期框还开着
+function fakePage(lang, zone, { label = '', stuck = false, keepPicker = false } = {}) {
+  const F = FORMATS[lang]; let active = null, step = 'details', opened = false, picking = false, closed = false;
   class El { constructor(o = {}) { Object.assign(this, { innerText: '', attrs: {}, ...o }); } focus() { active = this; } select() {} click() { this.onclick && this.onclick(); } getClientRects() { return [1]; } getAttribute(k) { return this.attrs[k] ?? null; } dispatchEvent() {} }
   class Input extends El { get value() { return this._v || ''; } set value(v) { this._v = v; } }
   const file = new Input(), image = new Input({ accept: 'image/jpeg,image/png' }), boxes = [new El({ innerText: 'file name' }), new El()];
@@ -31,23 +32,24 @@ function fakePage(lang, zone, { label = '', stuck = false } = {}) {
   const trigger = new El({ innerText: F.date0, onclick() { picking = true; dateIn.value = trigger.innerText; } }), dateIn = new Input(), clock = new Input(); clock.value = F.clock0; clock.shown = F.clock0;
   const review = new El({ onclick() { step = 'review'; } }), expand = new El({ onclick() { opened = true; } });
   const all = (sel) => {
+    if (closed) return [];
     if (sel.startsWith('#textbox')) return file.files ? boxes : [];
     if (sel === 'input[type=file]') return [file, image];
     if (sel.startsWith('ytcp-date-picker')) return picking ? [dateIn] : [];
     if (sel === 'ytcp-visibility-scheduler *') return label ? [{ childElementCount: 0, textContent: label }] : [];
     throw new Error(`假页面不认识 ${sel}`);
   };
-  const one = (sel) => ({ 'input[type=file][name=Filedata]': file, '#toggle-button': new El(), 'button[test-id=REVIEW]': review, 'tp-yt-paper-radio-button[name=VIDEO_MADE_FOR_KIDS_NOT_MFK]': kids,
+  const one = (sel) => closed ? null : ({ 'input[type=file][name=Filedata]': file, '#toggle-button': new El(), 'button[test-id=REVIEW]': review, 'tp-yt-paper-radio-button[name=VIDEO_MADE_FOR_KIDS_NOT_MFK]': kids,
     '#second-container-expand-button': step === 'review' ? expand : null, '#datepicker-trigger': opened ? trigger : null }[sel] ?? (sel.includes(`aria-label="${F.tags}"`) ? tagInput : sel.includes('ytcp-datetime-picker input') && opened ? clock : null));
   const Zoned = function () { return { resolvedOptions: () => ({ timeZone: zone }) }; };
   const ctx = vm.createContext({ document: { querySelector: one, querySelectorAll: all }, getSelection: () => ({ selectAllChildren() {}, collapseToEnd() {} }), Event: class {}, Intl: { DateTimeFormat: Zoned } });
-  return { ctx, boxes, tags, kids, trigger, clock, image, file,
+  return { ctx, boxes, tags, kids, trigger, clock, image, file, state: () => ({ picking, closed }),
     uploaded() {}, type(t) { if (active === tagInput) active.value = t; else if (active instanceof Input) active.value = t; else active.innerText = t; },
     key(k) {
-      if (k === 'Escape') picking = false;
+      if (k === 'Escape') { if (picking) picking = false; else closed = true; }
       if (k !== 'Enter' || stuck) { if (stuck && active === clock) clock.value = clock.shown; return; }
       if (active === tagInput) { tags.push(tagInput.value); tagInput.value = ''; }
-      if (active === dateIn && F.date.test(dateIn.value)) trigger.innerText = dateIn.value;
+      if (active === dateIn && F.date.test(dateIn.value)) { trigger.innerText = dateIn.value; if (!keepPicker) picking = false; }
       if (active === clock) { if (F.clock.test(clock.value)) clock.shown = clock.value; clock.value = clock.shown; }
     } };
 }
@@ -78,6 +80,13 @@ for (const [name, lang, zone, label, iso, date, clock] of [
   assert.equal(page.boxes[0].innerText, COPY.title); assert.equal(page.boxes[1].innerText, COPY.desc); assert.deepEqual(page.tags, COPY.tags);
   assert.equal(page.kids.attrs['aria-checked'], 'true');
   assert.equal(r.note.some(n => n.includes('config.timezone')), zone !== LA);
+});
+
+for (const keepPicker of [false, true]) test(`填完日期后上传框还开着（回车后日期框${keepPicker ? '没关' : '自己关了'}）`, async () => {
+  page = fakePage('en', LA, { keepPicker, label: 'Default set to local time zone (GMT-0800)' });
+  const r = await fill(COPY, '2026-12-29T18:00:00-08:00');
+  assert.deepEqual(r.fail, []);
+  assert.deepEqual([page.trigger.innerText, page.clock.value, page.state()], ['Dec 29, 2026', '6:00 PM', { picking: false, closed: false }]);
 });
 
 test('页面没吃进去时报错，不当成设好了', async () => {
