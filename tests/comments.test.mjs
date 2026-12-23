@@ -178,11 +178,11 @@ test('评论数写着「Comments」没有数字、一条也没有：当成没有
   const f = now(t, 'YouTube 英文', { count: null }); f.run(); assert.equal(sent(f), 1); assert.equal(record(f).state, 'posted');
 });
 
-test('hub comment：--only 只管一家；没有这两家、没有这一期都说清楚', (t) => {
+test('hub comment：--only 只管一家；没有这三家、没有这一期都说清楚', (t) => {
   const platforms = { youtube: { title: TEXT }, tiktok: { caption: TEXT } }, f = setup(t, 'TikTok 英文', { plan: { comment }, platforms }); f.run('--only', 'tiktok');
   f.patch({ links: { ...live(SITES['YouTube 英文']).links, ...live(SITES['TikTok 英文']).links } });
   const r = f.hub('comment', 'ep', '--only', 'tiktok'); assert.match(r.out, /TikTok 评论：已发/); assert.doesNotMatch(r.out, /YouTube 评论/); assert.equal(sent(f), 1);
-  assert.match(f.hub('comment', 'ep', '--only', 'xhs').out, /只有这两家/); assert.match(f.hub('comment', 'nope').out, /没有这一期/);
+  assert.match(f.hub('comment', 'ep', '--only', 'xhs').out, /只有这三家/); assert.match(f.hub('comment', 'nope').out, /没有这一期/);
   f.patch({ watch: {} }); assert.match(f.hub('comment', 'ep').out, /YouTube 评论：已发[\s\S]*TikTok 评论：已发/); assert.equal(sent(f), 2, '两家各发一条');
 });
 

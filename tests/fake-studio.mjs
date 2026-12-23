@@ -6,12 +6,13 @@ import { YT_LIST } from './youtube-studio.mjs'; import { TT_LIST } from './tikto
 const F = process.env.FAKE_STATE, load = () => JSON.parse(fs.readFileSync(F, 'utf8'));
 const update = (fn) => { const s = load(); fn(s); fs.writeFileSync(F, JSON.stringify(s)); };
 const call = (c) => update(s => s.calls.push(c));
-export const mode = 'direct', ensure = async () => {}, close = async () => {}, busy = async () => false, click = async () => call('mouse'), openForLogin = async () => {}, screenshot = async () => Buffer.alloc(0);
+export const click = async (id, expr) => { call('mouse'); if (id === TABS.instagram) await evaluate(id, `(${expr}).click()`); };   // Instagram 的提交是真实鼠标点的，要真的点到
+export const mode = 'direct', ensure = async () => {}, close = async () => {}, busy = async () => false, openForLogin = async () => {}, screenshot = async () => Buffer.alloc(0);
 export const sleep = async () => { if (process.env.FAKE_SLOW) await new Promise(r => setTimeout(r, 20)); };
 export const checkLogin = async (ids) => Object.fromEntries(ids.map(i => [i, { ok: true }]));
 export const links = async (_p, ids) => { call(`links ${ids}`); return load().links || {}; };
-export const TABS = { youtube: 1, tiktok: 2, x: 3, bilibili: 4 };
-export const adoptTabs = async (re) => { const s = load(); return [['https://studio.youtube.com/x', 1], ['https://www.tiktok.com/tiktokstudio/upload', 2]].filter(([u, t]) => re.test(u) && s.pages[t]).map(([, t]) => t); };
+export const TABS = { youtube: 1, tiktok: 2, x: 3, bilibili: 4, instagram: 5 };
+export const adoptTabs = async (re) => { const s = load(); return [['https://studio.youtube.com/x', 1], ['https://www.tiktok.com/tiktokstudio/upload', 2], ['https://www.instagram.com/explore/', 5]].filter(([u, t]) => re.test(u) && s.pages[t]).map(([, t]) => t); };
 export async function runBatch(_p, ids, onState) {
   const out = ids.map(id => { const err = load().fillError; return { id, status: err ? '异常' : '待你发布', logs: err ? [{ kind: 'err', msg: err }] : [], tabId: TABS[id] }; });
   update(s => { s.calls.push(`upload ${ids}`); for (const id of ids) s.pages[TABS[id]] = { ...s.form }; if (s.listAfterFill !== undefined) s.list = s.listAfterFill; });
@@ -19,12 +20,12 @@ export async function runBatch(_p, ids, onState) {
 }
 let tab = '';
 // 视频页（发评论用）和后台列表页分开；打开视频页要记一笔，测试好查「没打开过」
-const WATCH = /^https:\/\/(www\.youtube\.com\/watch\?v=|www\.tiktok\.com\/@\w+\/video\/)/;
+const WATCH = /^https:\/\/(www\.youtube\.com\/watch\?v=|www\.tiktok\.com\/@\w+\/video\/|www\.instagram\.com\/p\/)/;
 export const withTab = async (url, fn) => {
-  if (!WATCH.test(url)) return fn(url.includes('youtube') ? 'yt-list' : 'tt-list');
+  if (!WATCH.test(url)) { igPath = new URL(url).pathname; return fn(url.includes('instagram') ? 'ig-list' : url.includes('youtube') ? 'yt-list' : 'tt-list'); }
   update(s => { s.calls.push(`watch ${url}`); s.watch = { ...s.watch, expanded: false, box: s.watch?.draft || '', dialogs: s.watch?.fixedDialogs || [] }; });
   if (load().watch.openError) throw new Error(load().watch.openError);
-  return fn(url.includes('youtube') ? 'yt-watch' : 'tt-watch');
+  return fn(url.includes('instagram') ? 'ig-watch' : url.includes('youtube') ? 'yt-watch' : 'tt-watch');
 };
 // 默认是一条自己的、已公开、没有评论的视频；每个测试只改要改的那一处
 const watching = (s) => ({ vid: null, shown: null, mine: true, title: 'Tie a bowline in 20 seconds', status: 'OK', flags: {}, off: '', count: undefined, comments: [], boxes: 1, sends: 1, sendOff: false, dialogs: [], max: 1e9, after: 'show', ...s.watch });
@@ -63,6 +64,39 @@ function watchDom(yt) {
     querySelectorAll: (s) => { if (s === 'video') return []; const k = Object.keys(lists).find(x => s.includes(x)); if (!k) throw new Error(`假视频页不认识 ${s}`); return lists[k]; } } };
 }
 
+// ---------- Instagram：侧栏头像、定时内容页、主页网格、单条作品页（带评论）、创建窗口 ----------
+// 主页的列表用 s.list，一条是 { code, caption }；s.ig 改别的：calendar 定时内容页的字、posts 主页写的帖子数、dead 打不开的短码、login 没登录
+let igPath = '/';
+const igMe = (s) => s.ig?.login === false ? [] : [{ alt: "me's profile picture", getBoundingClientRect: () => ({ x: 24 }), closest: () => el({ attrs: { href: '/me/' } }) }];
+const igData = (o) => el({ textContent: JSON.stringify({ require: [[{ result: { items: [{ code: o.code, comment_count: o.count, comments_disabled: o.closed ?? null, commenting_disabled_for_viewer: null, caption: { text: o.caption }, user: { username: o.user ?? 'me', is_private: o.priv ?? false } }] } }]] }) });
+const igLink = (href, o) => el({ attrs: { href }, ...o });
+function igListDom(s) {
+  const list = s.list || [], ig = s.ig || {}, at = (igPath.match(/^\/p\/(\w+)/) || [])[1], one = list.find(v => v.code === at), posts = ig.posts === undefined ? list.length : ig.posts;
+  const main = igPath === '/scheduled_content/' ? ig.calendar ?? "Sorry, this page isn't available.\nGo back to Instagram." : igPath.startsWith('/me/') ? `me\nMe\n${posts === null ? '' : `${posts} posts`}\n0 followers` : '';
+  const lists = { 'a[href] img[alt]': igMe(s), 'a[href*="/reel/"]': igPath.startsWith('/me/') ? list.map(v => igLink(`/me/reel/${v.code}/`)) : [], 'a[href*="/p/"]': igPath === '/me/' ? (ig.photos || []).map(c => igLink(`/me/p/${c}/`)) : [],
+    'script[type="application/json"]': one && !(ig.dead || []).includes(at) ? [igData({ ...one, count: 0 })] : [] };
+  return { document: { querySelector: (q) => q === 'main' ? el({ innerText: main }) : null, querySelectorAll: (q) => lists[q] || (() => { throw new Error(`假 Instagram 页不认识 ${q}`); })() },
+    // 一条内容都没有的账号，/me/reels/ 会跳回 /me/
+    location: { get pathname() { return igPath; }, set href(v) { igPath = v === '/me/reels/' && !list.length ? '/me/' : v; } } };
+}
+function igWatchDom() {
+  const s = load(), w = watching(s), code = w.vid ?? 'Rabc', form = { querySelector: () => el() }, total = w.count === undefined ? w.comments.length : w.count;
+  // 打了字才有「Post」按钮；空着时表单里只有选表情的按钮
+  const send = Array.from({ length: w.box ? w.sends : 0 }, () => el({ innerText: 'Post', attrs: w.sendOff ? { 'aria-disabled': 'true' } : {}, closest: () => form, click: sendComment }));
+  // 一条评论：固定链接 → 作者和时间那一行 → 带文字的那一行 → 带「Reply」的整块
+  const row = (c, i) => { const who = c.me ? 'me' : 'other', links = [igLink(`/${who}/`)], up = (innerText, parentElement) => el({ innerText, parentElement, querySelectorAll: () => links });
+    return igLink(`/p/${code}/c/${i + 1}/`, { innerText: '1m', querySelector: () => ({}), parentElement: el({ innerText: '1m', parentElement: up(`${who}\n1m`, up(`${who}\n1m\n${c.text}`, up(`${who}\n1m\n${c.text}\nReply`))) }) }); };
+  const lists = { 'a[href] img[alt]': w.mine === true ? igMe(s) : w.mine === null ? [] : [{ ...igMe({})[0], closest: () => el({ attrs: { href: '/other/' } }) }], 'script[type="application/json"]': [igData({ code, count: total, caption: w.title, ...w.media })],
+    'form textarea': Array.from({ length: w.off ? 0 : w.boxes }, () => el({ value: w.box })), 'form [role=button], form button': [el({ closest: () => form }), ...send], '[role=dialog]': w.dialogs.map(t => el({ innerText: t })), 'a[href*="/c/"]': w.comments.map(row), video: [] };
+  return { document: { querySelectorAll: (q) => lists[q] || (() => { throw new Error(`假 Instagram 作品页不认识 ${q}`); })() }, location: { pathname: `/p/${w.shown ?? code}/` } };
+}
+// 创建窗口：点了「Share」以后，窗口上的字换成 s.ig.said，主页列表换成 listAfterClick
+function igFormDom(s, p) {
+  const said = p.said, share = p.buttons.map(b => el({ childElementCount: 0, innerText: b.text, click: () => { press(b.text); update(x => { x.pages[TABS.instagram].said = x.ig?.said ?? 'Shared reel\nYour reel has been shared.'; }); } }));
+  const text = said ?? ['New reel', p.text, 'Share to', ...p.modals].join('\n'), box = said === undefined ? el({ innerText: p.text }) : null;
+  return { document: { querySelector: (q) => q === '[role=dialog] [contenteditable=true]' ? box : null, querySelectorAll: (q) => q === '[role=dialog]' ? (text ? [el({ innerText: text })] : []) : q === '[role=dialog] div, [role=dialog] button' ? [el({ childElementCount: 3, innerText: 'Share' }), ...share] : (() => { throw new Error(`假创建窗口不认识 ${q}`); })() } };
+}
+
 const el = (o = {}) => ({ innerText: '', attrs: {}, getClientRects: () => [1], getAttribute(k) { return this.attrs[k] ?? null; }, hasAttribute(k) { return k in this.attrs; }, closest: () => null, querySelector: () => null, querySelectorAll: () => [], ...o });
 const press = (label) => { update(s => { s.clicks.push(label); if (s.listAfterClick !== undefined) s.list = s.listAfterClick; if (s.modalAfterClick) for (const p of Object.values(s.pages)) p.modals = [s.modalAfterClick]; }); if (load().clickThrows) throw new Error('页面断开'); };
 function dom(p) {
@@ -91,8 +125,11 @@ export async function evaluate(id, expr) {
     const to = expr.match(/\/videos\/(\w+)"/); if (to) tab = to[1];
     return 'https://studio.youtube.com/channel/test';
   }
-  if (/-watch$/.test(id)) { const v = vm.runInContext(expr, vm.createContext(watchDom(id === 'yt-watch'))); return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+  const run = (dom) => { const v = vm.runInContext(expr, vm.createContext(dom)); return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); };
+  if (id === 'ig-list') return run(igListDom(s));
+  if (/-watch$/.test(id)) return run(id === 'ig-watch' ? igWatchDom() : watchDom(id === 'yt-watch'));
   const p = s.pages[id]; if (!p) throw new Error('页面已关');
+  if (id === TABS.instagram) return run(igFormDom(s, p));
   const v = vm.runInContext(expr, vm.createContext(p.gone ? { document: { querySelector: () => null, querySelectorAll: () => [], body: { innerText: '' } }, Intl: dom(p).Intl } : dom(p)));
   return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 }

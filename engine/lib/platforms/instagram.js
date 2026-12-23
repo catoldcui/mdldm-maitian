@@ -1,7 +1,8 @@
 import { evaluate, setFiles, sleep, waitFor, typeLines, click, send } from '../cdp.js';
 import { PAGE_ZONE, pageWall } from '../../../src/when.mjs';
+import { igFind, igUrl, IG_CREATE, IG_CREATE_MENU } from '../../../src/instagram-web.mjs';
 
-// Instagram 网页版：创建 → 帖子 → 选视频 → 比例「原版」→ 封面 → 配文 → （定时）→ 你点「分享」。
+// Instagram 网页版：创建 → 帖子（新版没有这一步）→ 选视频 → 比例「原版」→ 封面 → 配文 → （定时）→ 你点「分享」。
 // 网页上传的视频一律按 Reels 发；前端上限 20 分钟、1GB（PolarisCreationConstants）。
 // 界面中英文都认：L(中文, English)
 const L = (...t) => t;
@@ -92,15 +93,24 @@ export default {
   id: 'instagram',
   name: 'Instagram',
   url: 'https://www.instagram.com/',
-  ready: `!!${svg('新帖子', 'New post')}`,
+  ready: `!!${IG_CREATE}`,
 
   async fill(ctx) {
     const { tabId: T, p } = ctx;
-    await realClick(T, svg('新帖子', 'New post'), '创建');
-    // 菜单有弹出动画：等「帖子」出现再停一下，否则坐标会落到下面的「广告」上（2026-11-15 误进了广告工具页）
-    if (!await waitFor(T, `!!${anyText(L('帖子', 'Post'), 400)}`, 10000)) throw new Error('「新帖子」菜单没弹出来');
-    await sleep(900);
-    await realClick(T, anyText(L('帖子', 'Post'), 400), '帖子');
+    const menu = await evaluate(T, `!!${IG_CREATE_MENU}`);   // 新版图标叫「Post」，点了直接开窗口，没有菜单
+    // 新版首页打开几秒后会弹「Turn on Notifications」盖住整页，鼠标点不到侧栏。开不开通知由你自己定，这里不替你选：换到不弹它的探索页再点（2026-12-23）
+    if (!menu) {
+      await evaluate(T, `(location.href='/explore/',1)`); await sleep(2000);
+      if (!await waitFor(T, `location.pathname==='/explore/'&&!!${IG_CREATE}`, 30000)) throw new Error('探索页没打开，没法打开创建窗口');
+      await sleep(1500);
+    }
+    await realClick(T, IG_CREATE, '创建');
+    if (menu) {
+      // 菜单有弹出动画：等「帖子」出现再停一下，否则坐标会落到下面的「广告」上（2026-11-15 误进了广告工具页）
+      if (!await waitFor(T, `!!${anyText(L('帖子', 'Post'), 400)}`, 10000)) throw new Error('「新帖子」菜单没弹出来');
+      await sleep(900);
+      await realClick(T, anyText(L('帖子', 'Post'), 400), '帖子');
+    }
     if (!await waitFor(T, `!!document.querySelector('[role=dialog] input[type=file][accept*=video]')`, 20000)) throw new Error('「创建新帖子」窗口没打开');
     await setFiles(T, `document.querySelector('[role=dialog] input[type=file][accept*=video]')`, [ctx.video]);
     if (!await waitFor(T, `!!${CROP}`, 120000, 1000)) {
@@ -110,7 +120,7 @@ export default {
     ctx.log('视频已选（网页上传的视频按 Reels 发）');
     await sleep(1500);
     // 第一次发视频会弹「视频帖现在会以 Reels 的形式分享」
-    if (await evaluate(T, `/Reels 的形式分享|shared as reels/i.test(${dlgText})`)) await realClick(T, anyText(L('确定', 'OK')), '确定');
+    if (await evaluate(T, `/Reels 的形式分享|shared as reels|posts are now reels/i.test(${dlgText})`)) await realClick(T, anyText(L('确定', 'OK')), '确定');
 
     // 比例：原版（默认 1:1 会把横屏裁成方形）
     await realClick(T, CROP, '裁剪');
@@ -150,26 +160,13 @@ export default {
   },
 
   // 发布后回传链接：左侧栏头像 → 自己主页的 Reels 列表，逐条打开最近几条，配文第一行对上的就是这一期。
-  // 定时中的 Reels 不在主页列表里，会返回「未找到」。
+  // 定时中的 Reels 不在主页列表里，会返回「未找到」；列表没读到会报错，不当成没有
   links: {
     url: 'https://www.instagram.com/',
-    ready: `!!${svg('新帖子', 'New post')}`,
+    ready: `!!${IG_CREATE}`,
     async collect(T, p) {
-      const user = await evaluate(T, `(()=>{const i=[...document.querySelectorAll('a[href] img[alt]')].find(i=>/的头像|profile picture/i.test(i.alt)&&i.getBoundingClientRect().x<150);return i?i.closest('a').getAttribute('href').replace(/\\//g,''):null})()`);
-      if (!user) return null;
-      const head = [...p.caption.split('\n')[0].trim()].slice(0, 30).join('');
-      await evaluate(T, `(location.href='/${user}/reels/',1)`);
-      await sleep(2000);
-      if (!await waitFor(T, `document.querySelectorAll('a[href*="/reel/"]').length>0`, 30000)) return null;
-      const hrefs = await evaluate(T, `[...new Set([...document.querySelectorAll('a[href*="/reel/"]')].map(a=>a.getAttribute('href').replace(/^.*?(\\/reel\\/[^/]+\\/).*$/,'$1')))].slice(0,4)`);
-      for (const h of hrefs) {
-        await evaluate(T, `(location.href='${h}',1)`);
-        await sleep(2000);
-        if (await waitFor(T, `document.body.innerText.includes(${JSON.stringify(head)})`, 15000)) {
-          return { status: '已发布', url: `https://www.instagram.com${h}` };
-        }
-      }
-      return null;
+      const code = await igFind((e) => evaluate(T, e), sleep, p.caption);
+      return code ? { status: '已发布', url: igUrl(code) } : null;
     },
   },
 };

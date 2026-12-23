@@ -7,7 +7,7 @@
 //   hub sync <id> [--only a,b]                  取链接、更新状态，写回发布记录
 //   hub mark <id> <平台> <状态> [备注] [--url 链接]   人工改状态
 //   hub submit <id> <instagram|threads|youtube|x|tiktok>   把已填好、停着没发的发帖页提交一次（先查重）
-//   hub comment <id> [--only youtube,tiktok]    视频已经公开、publish.json 写了评论链接、还没发过的，补发那一条评论（守护进程开着时会自己发）
+//   hub comment <id> [--only youtube,tiktok,instagram]    视频已经公开、publish.json 写了评论链接、还没发过的，补发那一条评论（守护进程开着时会自己发）
 //   hub adopt <工程目录>                         登记一期已发过的（不上传）
 //   hub metrics [id]                            采集流量并发日报
 //   hub metrics-login <bilibili[@账号]>         打开指定 B站账号的流量浏览器
@@ -110,7 +110,7 @@ async function comment(ep, pj, id, { again = false } = {}) {
     if (!key) return t.url ? `视频链接「${t.url}」认不出是哪条视频，不发评论` : '还没拿到视频链接，不发评论';
     if (old && (old.state === 'posted' || !again)) return `${COMMENT_CN[old.state]}（${old.detail}）`;
     const p = pj.platforms[id];
-    r = await postComment(id, { url: t.url, title: id === 'tiktok' ? p.caption : p.title, ...c }, { clicked: old?.state === 'clicked', onClick: () => save('clicked', '点了发送，还没来得及确认') });
+    r = await postComment(id, { url: t.url, title: id === 'youtube' ? p.title : p.caption, ...c }, { clicked: old?.state === 'clicked', onClick: () => save('clicked', '点了发送，还没来得及确认') });
   } catch (e) {
     if (!key) return `没发评论：${e.message}`;
     r = commentRecord(t)?.state === 'clicked' ? { state: 'clicked', detail: `点过发送，之后出错：${e.message}` } : { state: 'stopped', detail: e.message };
@@ -126,7 +126,7 @@ async function commentCommand() {
   const ep = getEpisode(args[1]); if (!ep) throw refuse('没有这一期，先 hub status 看 id');
   const pj = loadProject(ep.dir), only = opt('--only') && opt('--only').split(',');
   const ids = COMMENT_SITES.filter(id => pj.platforms[id] && !pj.platforms[id].skip && !DISABLED.has(id) && (!only || only.includes(id)));
-  if (!ids.length) throw refuse('这一期没有 YouTube 或 TikTok，自动发评论只有这两家');
+  if (!ids.length) throw refuse('这一期没有 YouTube、TikTok 或 Instagram，自动发评论只有这三家');
   let todo; try { todo = ids.filter(id => commentOf(pj, id)); } catch (e) { throw refuse(e.message); }
   if (!todo.length) { console.log('publish.json 里没写评论链接（comment.link），不发评论'); return; }
   await drv.ensure();
@@ -176,7 +176,7 @@ async function runBatch(ep, pj, batch) {
 // 用户说了先不发布：publish.json 整期或单个平台写 publish:false（写成别的值也当不发布），或 hub run --no-publish（只管这一次）
 const HOLD = '说了先不发布', NO_PUBLISH = args.includes('--no-publish') ? ' --no-publish' : '';
 const saidNo = (pj, id) => !!NO_PUBLISH || [pj, pj.platforms[id]].some(o => o.publish !== undefined && o.publish !== true);
-// YouTube、TikTok 点发布之前先记一笔。点过又没确认上的，不管重跑还是 hub submit 都不再点；hub mark 之后才重新算
+// YouTube、TikTok、Instagram 点发布之前先记一笔。点过又没确认上的，不管重跑还是 hub submit 都不再点；hub mark 之后才重新算
 const clickedKey = (ep, id) => `clicked:${ep.id}:${id}`;
 const holdClicked = (ep, id) => setTask(ep.id, id, 'awaiting_user', `之前点过一次发布，列表里没确认上，没有再点。先去 ${NAMES[id]} 后台看一眼：确实没有这一条，再运行 hub mark ${ep.id} ${id} planned，然后重跑`);
 
@@ -203,7 +203,7 @@ async function after(ep, pj, id, res, { asked = false } = {}) {
     }
     if (getMeta(clickedKey(ep, id))) { holdClicked(ep, id); return; }
     const onClick = () => { setMeta(clickedKey(ep, id), Date.now()); log(ep.id, id, 'click-publish', `tab ${res.tabId}`); };
-    const r = id === 'x' ? await xSubmit(res.tabId, p.text, pj.schedule) : id === 'instagram' ? await igSubmit(res.tabId, p.caption, pj.schedule) : id === 'threads' ? await threadsSubmit(res.tabId, p.text, pj.schedule) : id === 'tiktok' ? await ttSubmit(res.tabId, p.caption, pj.schedule, onClick) : await ytSubmit(res.tabId, p.title, pj.schedule, onClick);
+    const r = id === 'x' ? await xSubmit(res.tabId, p.text, pj.schedule) : id === 'instagram' ? await igSubmit(res.tabId, p.caption, pj.schedule, onClick) : id === 'threads' ? await threadsSubmit(res.tabId, p.text, pj.schedule) : id === 'tiktok' ? await ttSubmit(res.tabId, p.caption, pj.schedule, onClick) : await ytSubmit(res.tabId, p.title, pj.schedule, onClick);
     log(ep.id, id, 'submit', JSON.stringify(r));
     if (r.ok) { setTask(ep.id, id, r.state, r.detail || '', { url: r.url || undefined }); setMeta(clickedKey(ep, id), ''); if (r.state === 'published') await comment(ep, pj, id); }
     else { setTask(ep.id, id, 'awaiting_user', r.reason); await notify(`⚠️ ${ep.name}\n${NAMES[id]} 没能自动提交：${r.reason}`); }

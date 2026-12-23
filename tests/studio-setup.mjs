@@ -17,10 +17,12 @@ export const SITES = {
   'TikTok 英文': { id: 'tiktok', later: 'Schedule', now: 'Post', date: 'Dec 29, 2026', clock: '6:00 PM', label: '(GMT-8) Los Angeles', drafts: [], timed: [ttRow({ alarm: true, label: 'Dec 29, 2026, 6:00 PM' })], live: [ttRow()], url: ttRow().url },
   'TikTok 中文': { id: 'tiktok', later: '预约发布', now: '发布', date: '2026年12月29日', clock: '18:00', label: '(GMT-8) Los Angeles', drafts: [], timed: [ttRow({ alarm: true, label: '2026年12月29日 18:00' })], live: [ttRow()], url: ttRow().url },
 };
+// 单独放：上面几家的测试都带定时，Instagram 这里只测立即发（定时的核对在 x-instagram-timezone.test.mjs）
+export const IG = { id: 'instagram', now: 'Share', drafts: [], live: [{ code: 'Rabc', caption: TEXT }], url: 'https://www.instagram.com/reel/Rabc/' };
 export const EN = ['YouTube 英文', 'TikTok 英文'];
 
 export function setup(t, site, { timed = true, manual = [], plan = {}, platform = {}, form = {}, extra = {}, platforms } = {}) {
-  const S = SITES[site], dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maitian-auto-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const S = site === 'Instagram' ? IG : SITES[site], dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maitian-auto-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const W = (f, s) => fs.writeFileSync(path.join(dir, f), typeof s === 'string' ? s : JSON.stringify(s));
   fs.cpSync(path.join(root, 'src'), path.join(dir, 'src'), { recursive: true }); fs.copyFileSync(path.join(root, 'tests/fake-studio.mjs'), path.join(dir, 'src/driver.mjs'));
   W('package.json', '{"type":"module"}'); W('src/validate.mjs', 'export const validateProject = async () => ({ ok: true, errors: [], warnings: [], text: "ok" });'); W('src/board.mjs', 'export const boardSync = async () => null, syncScheduledSales = async () => null;');

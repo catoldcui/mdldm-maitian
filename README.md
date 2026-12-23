@@ -129,7 +129,7 @@ node src/hub.mjs doctor                 # 登录完检查各平台登录态和�
 - **播种（发布）**：读 NAS 上的一期发布工程（成片、封面、各平台文案、定时），按批次在专用 Chrome 里填好各平台上传页。
   - YouTube、TikTok、X、Instagram、Threads、自有站点：回读文案和定时一致后自动提交，只点一次。不想发就说一声，见「[先不发布](#先不发布)」。
   - B站、抖音、小红书、视频号：**填好就停**，等你自己点「发布 / 定时发布」，守护进程巡检时提醒，同一期的提醒至少间隔 20 分钟。启用了快手时同样只填写、由你点发布。
-  - 防重：库里已经到位的平台不再跑；同一期同时只有一个进程能上传（另一个 `hub run` / `hub submit` 会停下来）。X 定时列表、YouTube Studio（Videos 和 Shorts）、TikTok Studio、Instagram、Threads、站点后台已有同名的不再传。这些查重如果失败（网络、页面没读到、平台异常），该平台停在「待你点发布」并写明原因，不会当成没有重复继续上传；确认线上没有重复后，用 `hub run <目录> --force` 重跑。
+  - 防重：库里已经到位的平台不再跑；同一期同时只有一个进程能上传（另一个 `hub run` / `hub submit` 会停下来）。X 定时列表、YouTube Studio（Videos 和 Shorts）、TikTok Studio、Instagram、Threads、站点后台已有同名的不再传。这些查重如果失败（网络、页面没读到、平台异常），该平台停在「待你点发布」并写明原因，不会当成没有重复继续上传；确认线上没有重复后，用 `hub run <目录> --force` 重跑。Instagram 主页一条内容都没有、或账号没有定时内容页，算查过了、没有重复；YouTube、TikTok、Instagram 点过一次又没确认上的，重跑也不再点。
 - **长势（流量和粉丝）**：每天上午采一次各期在各平台的播放和互动、各平台粉丝数；新一期头三天每 6 小时采一次。「账号作品」能单独查看 B站、抖音、小红书现有作品，不用登记发布工程。点「采集账号流量」或运行 `node src/hub.mjs metrics-accounts`；直连模式会自动启动专用 Chrome，首次需先登录。可在 `config.json` 中设置 `"accountTrafficAuto": true`，随每天的流量日报采集。失败时保留上次成功数据。
   - B站副号可在 `bilibiliAccounts` 配置（例如 `[{ "id": "second", "name": "副号" }]`）。副号需要 `direct` 模式并使用独立的调试端口和 Chrome 登录目录（默认按 ID 分配，亦可显式设置 `chromePort`、`chromeProfile`）。可填 `uid` 防止登错号；首次成功采集后也会校验历史归属。副号不参与发布。
 - **收成（转化，可选）**：接上自有站点后，看注册、会员、订单、收入从哪个渠道、哪一期来。
@@ -171,7 +171,7 @@ Tie a bowline in 20 seconds
 - 话题会从 TikTok 的联想列表里选同名的那一项。列表里没有的留成普通文字，填写记录里会写明是哪几个。
 - 第一次用定时，TikTok 会问能不能先把视频存到它那边（「Allow your video to be saved for scheduled posting?」）。麦田会替你点 Allow，并写进填写记录；中文界面的同一个弹窗也认。别的弹窗不点，停下来报出标题。
 
-**定时和时区**：`> 定时发布：2026-12-25 18:00` 按 `config.json` 的 `timezone` 解释（留空是本机时区）。要指定别的时区就写全：`2026-12-25T18:00:00+08:00`。填写时按页面实际显示的时区换算，填完读回来再核对一次，对不上就报错。X 和 Instagram 按浏览器的时区填，国内平台仍按北京时间填。Instagram 的定时只认中文界面。
+**定时和时区**：`> 定时发布：2026-12-25 18:00` 按 `config.json` 的 `timezone` 解释（留空是本机时区）。要指定别的时区就写全：`2026-12-25T18:00:00+08:00`。填写时按页面实际显示的时区换算，填完读回来再核对一次，对不上就报错。X 和 Instagram 按浏览器的时区填，国内平台仍按北京时间填。Instagram 的定时只认中文界面；英文界面请不写定时，填到定时那一步会报错停下。有的账号打不开网页的定时内容页，这样的账号也定不了时。
 
 **填完会替你点发布**：有定时点 Schedule，没有定时点 Publish / Post，只点一次。点之前核对这些，有一项不对就不点，停在「待你点发布」并写明原因：
 
@@ -195,7 +195,7 @@ node src/hub.mjs sync 工程目录名 --only youtube,tiktok
 
 ### 公开后自动发一条带链接的评论
 
-只有 YouTube 和 TikTok。给了链接才发，没给就不发。在发布素材头部写：
+只有 YouTube、TikTok 和 Instagram。给了链接才发，没给就不发。在发布素材头部写：
 
 ```markdown
 > 评论链接：https://example.com/guide
@@ -203,11 +203,11 @@ node src/hub.mjs sync 工程目录名 --only youtube,tiktok
 ```
 
 - 「评论文字」可以不写，不写就只发链接。发出去的是「Full guide: https://example.com/guide」这样一行。
-- 只给一家发，或两家用不同的链接：在 YouTube 或 TikTok 那一节里写一行「`**评论链接：** https://…`」，文字写「`**评论文字：** …`」。这里写了的盖过头部的。
-- 直接改 `publish.json` 也可以：最外层或 `platforms.youtube`、`platforms.tiktok` 里写 `"comment": { "link": "https://…", "text": "可选" }`。
-- 链接只收 `http://` 和 `https://` 开头的。写给国内平台、X、Instagram、Threads，校验会报错。
+- 只给一家发，或几家用不同的链接：在 YouTube、TikTok 或 Instagram 那一节里写一行「`**评论链接：** https://…`」，文字写「`**评论文字：** …`」。这里写了的盖过头部的。
+- 直接改 `publish.json` 也可以：最外层或 `platforms.youtube`、`platforms.tiktok`、`platforms.instagram` 里写 `"comment": { "link": "https://…", "text": "可选" }`。
+- 链接只收 `http://` 和 `https://` 开头的。写给国内平台、X、Threads，校验会报错。
 
-**链接多半点不开**：YouTube 官方说明 [Shorts 评论里的链接不能点](https://support.google.com/youtube/answer/13748639)，横屏长视频的可以；TikTok 评论里的链接一般也只是文字。看的人要自己复制，链接越短越好。
+**链接多半点不开**：YouTube 官方说明 [Shorts 评论里的链接不能点](https://support.google.com/youtube/answer/13748639)，横屏长视频的可以；TikTok、Instagram 评论里的链接一般也只是文字。看的人要自己复制，链接越短越好。
 
 **什么时候发**：视频公开以后。立即发的，确认发布后马上发；定时的，由守护进程（默认每 60 分钟巡检一次）看到已公开再发。守护进程没开的话，公开后运行：
 
