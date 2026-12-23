@@ -42,7 +42,7 @@ node src/hub.mjs doctor --only douyin,channels
 
 ## 发布前查重失败会怎样？
 
-X、YouTube、Instagram、Threads、知识站的线上查重如果出错，这一家会停在「待你点发布」，说明里写着原因，**不会**当成没发过继续上传。看清楚线上没有重复之后，再 `node src/hub.mjs run <工程目录> --force`。国内四家没有这道线上查重，仍然是填完等你自己点发布。
+X、YouTube、TikTok、Instagram、Threads、知识站的线上查重如果出错，这一家会停在「待你点发布」，说明里写着原因，**不会**当成没发过继续上传。看清楚线上没有重复之后，再 `node src/hub.mjs run <工程目录> --force`。国内四家没有这道线上查重，仍然是填完等你自己点发布。
 
 ## 还有问题？
 

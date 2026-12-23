@@ -104,3 +104,12 @@ test('TikTok 粉丝：英文、中文界面', (t) => {
   const f = fixture(t);
   for (const [s, n] of [['Followers\n1,234', 1234], ['粉丝\n1.2万', 12000]]) assert.match(f.run(['followers', '--only', 'tiktok'], { TEST_LIST: JSON.stringify(s) }), new RegExp(`\\b${n}\\b`), s);
 });
+
+test('飞书卡片：TikTok 和 YouTube 的状态都排成带颜色的状态行', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-card-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'config.json'), '{}');
+  const js = `import { toCard } from ${JSON.stringify(path.join(root, 'src/feishu.mjs'))}; console.log(JSON.stringify(toCard('✅ Test\\nYouTube：待你点发布\\nTikTok：待你点发布（核对后点发布）')));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', js], { env: { ...process.env, MAITIAN_CONFIG: path.join(dir, 'config.json'), MAITIAN_TUNNEL: path.join(dir, 'none') }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  for (const p of ['YouTube', 'TikTok']) assert.match(r.stdout, new RegExp(`\\*\\*${p}\\*\\*　<font color='orange'>待你点发布`), p);
+});
