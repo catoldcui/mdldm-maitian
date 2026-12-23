@@ -1,10 +1,11 @@
 // 视频公开后，用自己的账号在自己的视频下发一条带链接的评论（YouTube、TikTok、Instagram）。
 //
-// 真实页面核对情况（2026-12-23，英文界面；YouTube、TikTok 只读，一个字没打、一条没发；Instagram 真发过一条）：
+// 真实页面核对情况（2026-12-23，英文界面；三家各真发过一次）：
 //   已核对：自己视频页上的账号、视频编号、是否公开；评论框和发送按钮的位置（点开占位框 / 评论面板就能看到，空着时按钮是灰的）；
 //          已有评论的作者、文字和链接；YouTube 关了评论的样子。
-//          Instagram：评论框、已有评论、页面自带的数据；空着时没有「Post」按钮，打了字才出现；打字、点发送、发完回页面看到恰好一条。
-//   未核对：YouTube、TikTok 打字之后按钮变亮、点发送、发完的样子；三家被平台拦下时弹什么；Instagram 关了评论的样子。这几步对不上就停下写明原因。
+//          Instagram：评论框、已有评论、页面自带的数据；空着时没有「Post」按钮，打了字才出现。
+//          打字、点发送：YouTube、Instagram 发完回页面看到恰好一条；TikTok 点了发送、没有弹窗，只有链接的那条没在页面上出现。
+//   未核对：被平台拦下时弹什么；Instagram 关了评论的样子。这几步对不上就停下写明原因。
 import * as drv from './driver.mjs';
 import { sameLink, videoKey } from './comment-plan.mjs';
 import { IG_POST, IG_USER } from './instagram-web.mjs';
