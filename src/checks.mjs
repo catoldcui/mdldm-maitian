@@ -3,7 +3,7 @@ import { evaluate, withTab, sleep, click } from './driver.mjs';
 import { SITE } from './site.mjs';
 import { timezone } from './timezone.mjs';
 import { parseDate, PAGE_ZONE, pageWall } from './when.mjs';
-import { igFind, igHead, igUrl, IG_USER, IG_TIME, IG_SHARE, IG_SCHEDULE, IG_DONE, IG_FAIL } from './instagram-web.mjs';
+import { igFind, igHead, igReads, igUrl, IG_USER, IG_TIME, IG_SHARE, IG_SCHEDULE, IG_DONE, IG_FAIL } from './instagram-web.mjs';
 import { ytList, ytSame, ytCheckSchedule, ytDraft, ytSettled, ytTimed, YT_SCHEDULE, YT_FORM, YT_BUTTONS, YT_MODALS, YT_SCHEDULE_BTN, YT_PUBLISH_BTN } from './youtube-studio.mjs';
 
 const firstLine = (t) => t.split('\n')[0].trim();
@@ -133,14 +133,15 @@ export async function igScheduled(caption, scheduleIso) {
     let n = -1;
     for (let w = 0; w <= Math.min(weeks, 12); w++) {
       if (w) { if (!await click(id, `[...document.querySelectorAll('main [role=button],main button')].find(b=>(b.getAttribute('aria-label')||b.innerText).trim()==='下周'||/next week/i.test(b.getAttribute('aria-label')||''))`)) break; }
+      const page = igReads((e) => evaluate(id, e));
       for (let i = 0, gone = 0; i < 6; i++) {
         await sleep(2500);
-        n = await evaluate(id, `(()=>{const m=document.querySelector('main');if(m&&/Sorry, this page isn.t available/.test(m.innerText)&&${IG_USER})return -2;if(!m||!/周视图|Week/.test(m.innerText))return -1;return m.innerText.split(${JSON.stringify(head)}).length-1})()`).catch(() => -1);
+        n = await page.read(`(()=>{const m=document.querySelector('main');if(m&&/Sorry, this page isn.t available/.test(m.innerText)&&${IG_USER})return -2;if(!m||!/周视图|Week/.test(m.innerText))return -1;return m.innerText.split(${JSON.stringify(head)}).length-1})()`, -1);
         if (n >= 0) break;
         gone = n === -2 ? gone + 1 : 0;
         if (gone >= 2) { if (scheduleIso) throw new Error('Instagram 这个账号打不开定时内容页，网页上定不了时'); return null; }
       }
-      if (n < 0) throw new Error('Instagram 定时内容页没打开（没登录或页面改版）');
+      if (n < 0) throw new Error(`Instagram 定时内容页没打开：${page.why()}`);
       if (n > 0) return { state: 'scheduled', detail: n > 1 ? `定时内容里有 ${n} 条同标题，可能发重了` : '定时内容里已有这一期', count: n };
     }
     return null;

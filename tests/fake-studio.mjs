@@ -67,7 +67,7 @@ function watchDom(yt) {
 }
 
 // ---------- Instagram：侧栏头像、定时内容页、主页网格、单条作品页（带评论）、创建窗口 ----------
-// 主页的列表用 s.list，一条是 { code, caption }；s.ig 改别的：calendar 定时内容页的字、posts 主页写的帖子数、dead 打不开的短码、login 没登录
+// 主页的列表用 s.list，一条是 { code, caption }；s.ig 改别的：calendar 定时内容页的字、posts 主页写的帖子数、dead 打不开的短码、login 没登录、broken 这个地址开头的页面读取调用超时
 let igPath = '/';
 const igMe = (s) => s.ig?.login === false ? [] : [{ alt: "me's profile picture", getBoundingClientRect: () => ({ x: 24 }), closest: () => el({ attrs: { href: '/me/' } }) }];
 const igData = (o) => el({ textContent: JSON.stringify({ require: [[{ result: { items: [{ code: o.code, comment_count: o.count, comments_disabled: o.closed ?? null, commenting_disabled_for_viewer: null, caption: { text: o.caption }, user: { username: o.user ?? 'me', is_private: o.priv ?? false } }] } }]] }) });
@@ -128,7 +128,7 @@ export async function evaluate(id, expr) {
     return 'https://studio.youtube.com/channel/test';
   }
   const run = (dom) => { const v = vm.runInContext(expr, vm.createContext(dom)); return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); };
-  if (id === 'ig-list') return run(igListDom(s));
+  if (id === 'ig-list') { if (s.ig?.broken && igPath.startsWith(s.ig.broken)) throw new Error('Runtime.evaluate 超时'); return run(igListDom(s)); }
   if (/-watch$/.test(id)) return run(id === 'ig-watch' ? igWatchDom() : watchDom(id === 'yt-watch'));
   const p = s.pages[id]; if (!p) throw new Error('页面已关');
   if (id === TABS.instagram) return run(igFormDom(s, p));

@@ -27,26 +27,36 @@ export const IG_POST = `(()=>{const at=(location.pathname.match(/^\\/(?:[\\w.]+\
 export const igHead = (caption) => [...caption.split('\n')[0].trim()].slice(0, 30).join('');
 export const igUrl = (code) => `https://www.instagram.com/reel/${code}/`;
 
+// 连着读几次页面，读不出来时说清是哪一种：读取调用自己出错（页面断开、超时），还是调用正常、页面上没有要找的。
+// 单次调用的超时是 3 分钟（chrome-shim），不记下来就只看得到「没读到」
+export function igReads(run) {
+  let all = 0, bad = 0, last = '';
+  return {
+    read: (expr, none = null) => { all++; return run(expr).catch((e) => { bad++; last = String((e && e.message) || e).split('\n')[0].slice(0, 60); return none; }); },
+    why: () => bad ? `读取调用出错或超时（${all} 次里 ${bad} 次，最后一次：${last}）` : '没读到页面（调用正常，页面没加载出来、没登录或改版了）',
+  };
+}
+
 // 从任意一个登录着的页面出发，到自己主页的 Reels 里找这一期（最近 4 条，置顶的最多 3 条，都看得到）。
 // 找到返回短码；确实没有返回 null；没读到抛错，不当成没有。
 // 「没有」要有凭据：主页写着 0 条帖子，或跳回主页后网格里只有别的帖子。一条都没有的账号打开 /reels/ 会跳回主页。
 export async function igFind(run, sleep, caption) {
-  const head = igHead(caption); let u = null, l = null;
-  for (let i = 0; i < 10 && !u; i++) { u = await run(IG_USER).catch(() => null); if (!u) await sleep(2000); }
-  if (!u) throw new Error('Instagram 没登录或页面没打开');
+  const head = igHead(caption), me = igReads(run), list = igReads(run); let u = null, l = null;
+  for (let i = 0; i < 10 && !u; i++) { u = await me.read(IG_USER); if (!u) await sleep(2000); }
+  if (!u) throw new Error(`Instagram 首页认不出登录的账号：${me.why()}`);
   await run(`(location.href='/${u}/reels/',1)`);
   for (let i = 0, none = 0; i < 12; i++) {
-    await sleep(2500); l = await run(IG_LIST).catch(() => null);
+    await sleep(2500); l = await list.read(IG_LIST);
     if (l && l.reels.length) break;
     none = l && (l.posts === 0 || (l.path === `/${u}/` && l.others.length)) ? none + 1 : 0;
     if (none >= 2) return null;
   }
-  if (!l || !l.reels.length) throw new Error('Instagram 主页的 Reels 没读到，不知道有没有这一期');
+  if (!l || !l.reels.length) throw new Error(`Instagram 主页的 Reels 没读到，不知道有没有这一期：${list.why()}`);
   for (const code of l.reels.slice(0, 4)) {
     await run(`(location.href='/p/${code}/',1)`);
-    let p = null;
-    for (let i = 0; i < 8 && !p; i++) { await sleep(2000); p = await run(IG_POST).catch(() => null); if (!p || p.code !== code) p = null; }
-    if (!p) throw new Error(`Instagram 主页里的 ${code} 没打开，不知道是不是这一期`);
+    const post = igReads(run); let p = null;
+    for (let i = 0; i < 8 && !p; i++) { await sleep(2000); p = await post.read(IG_POST); if (!p || p.code !== code) p = null; }
+    if (!p) throw new Error(`Instagram 主页里的 ${code} 没打开，不知道是不是这一期：${post.why()}`);
     if (p.caption.includes(head)) return code;
   }
   return null;

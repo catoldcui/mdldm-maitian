@@ -29,6 +29,18 @@ for (const [name, o, why] of [
   assert.equal(uploads(f), 0); assert.equal(shares(f), 0); assert.equal(f.task().state, 'awaiting_user'); assert.match(f.task().detail, /查重失败/); assert.match(f.task().detail, why);
 });
 
+test('点 Share 之前的查重失败：写清是没读到页面，还是读取调用出错；都没点，好了以后再提交只点一次', (t) => {
+  const f = go(t, { plan: { publish: false } }); f.run();
+  for (const [ig, why, not] of [
+    [{ broken: '/scheduled_content/' }, /定时内容页没打开：读取调用出错或超时（6 次里 6 次，最后一次：Runtime\.evaluate 超时）/, /没读到页面/], [{ calendar: 'Something else' }, /定时内容页没打开：没读到页面/, /读取调用出错/],
+    [{ broken: '/me/' }, /Reels 没读到.*：读取调用出错或超时（12 次里 12 次/, /没读到页面/], [{ posts: null }, /Reels 没读到.*：没读到页面/, /读取调用出错/],
+  ]) {
+    f.patch({ ig }); assert.match(f.hub('submit', 'ep', 'instagram').out, /没有提交/);
+    assert.match(f.task().detail, why); assert.doesNotMatch(f.task().detail, not); assert.equal(shares(f), 0); assert.equal(clicked(f), ''); assert.equal(f.task().state, 'awaiting_user');
+  }
+  f.patch({ ig: {} }); f.hub('submit', 'ep', 'instagram'); assert.equal(shares(f), 1); assert.equal(f.task().state, 'published'); assert.equal(uploads(f), 1);
+});
+
 test('主页上只有照片，或只有别的 Reels：算没有这一期，照常发', (t) => {
   const f = go(t, { ig: { posts: 2, photos: ['Pa', 'Pb'] } }); f.run(); assert.equal(shares(f), 1); assert.equal(f.task().state, 'published');
   const other = { code: 'Rold', caption: 'Another one' }, g = go(t, { extra: { list: [other], listAfterFill: [other], listAfterClick: [...S.live, other] } }); g.run(); assert.equal(shares(g), 1); assert.equal(g.task().url, S.url);
