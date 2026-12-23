@@ -4,8 +4,8 @@ import { TT_SCHEDULE, TT_BOX, TT_STATUS, TT_DONE, TT_MODALS, TT_TITLE, ttZone, t
 
 // TikTok Studio 网页上传：选视频 → 文案 →（定时）→（内容披露）→ 停下。点 Post / Schedule 是中控的事（src/tiktok-check.mjs 的 ttSubmit），这里没有点发布的代码。
 // data-e2e 和 class 来自 TikTok 公开的前端脚本（2026-12-22）。
-// 真实页面核对过（2026-12-23，英文界面）：上传框、文案框、话题联想列表、上传完成状态、定时单选、第一次用定时的说明弹窗和 Allow、新版定时面板的日期、时间、时区。
-// 还没核对：旧版定时面板、12 小时制的时间列表、内容披露打开后的两个选项。
+// 真实页面核对过（2026-12-23，英文界面）：上传框、文案框、话题联想列表、上传完成状态、定时单选、第一次用定时的说明弹窗和 Allow、新版定时面板的日期、时间、时区、内容披露的开关和两个选项。
+// 还没核对：旧版定时面板、12 小时制的时间列表。
 const BOX = TT_BOX, STATUS = TT_STATUS;
 const RADIO = `document.querySelector('[data-e2e=schedule_container] input[name=postSchedule][value=schedule]')`;
 const PANEL = `!!document.querySelector('.scheduled-picker')`;
@@ -175,12 +175,15 @@ async function disclose(ctx) {
   if (!want.length) { ctx.note('没有设置「内容披露」（推广自己的品牌 / 付费合作）：这条如果在推广产品，要在 publish.json 里写 disclosure'); return; }
   const C = `document.querySelector('[data-e2e=disclose_content_container]')`, SW = `(${C}&&${C}.querySelector('.switch, [role=switch]'))`;
   await evaluate(T, `(()=>{const o=document.querySelector('.react-joyride__overlay'); if(o) o.click(); return 1})()`); await sleep(300);   // 这一步要用真实鼠标：导览的遮罩还在就先点一下关掉
-  if (!await evaluate(T, `!!${SW}`)) { await click(T, `document.querySelector('[data-e2e=advanced_settings_container]')`); await sleep(800); }
-  const boxes = `[...${C}.querySelectorAll('input[type=checkbox]:not([role=switch])')].slice(-2)`;
+  // 开关收在「Show more」里：没展开时节点也在，只是看不见，真实鼠标点不到（2026-12-23 真实页面）
+  const shown = `(e=>!!e&&e.getClientRects().length>0)(${SW})`;
+  if (!await evaluate(T, shown)) { await click(T, `document.querySelector('[data-e2e=advanced_settings_container]')`); await waitFor(T, shown, 5000); }
+  // 两个选项不在开关的容器里，在它后面的兄弟节点里，到下一个带 data-e2e 的设置项为止
+  const boxes = `(()=>{const c=${C}, out=[]; for(let e=c; e&&(e===c||!e.hasAttribute('data-e2e')); e=e.nextElementSibling) out.push(...e.querySelectorAll('input[type=checkbox]:not([role=switch])')); return out})()`;
   const hand = '请在页面上自己打开「内容披露」';
-  if (!await evaluate(T, `!!${SW}`)) { ctx.fail(`找不到「内容披露」开关，${hand}`); return; }
-  if (await evaluate(T, `${boxes}.length`) < 2) { await click(T, SW); await waitFor(T, `${boxes}.length===2`, 5000); }
-  if (await evaluate(T, `${boxes}.length`) < 2) { ctx.fail(`「内容披露」打开后没看到两个选项，${hand}`); return; }
+  if (!await evaluate(T, shown)) { ctx.fail(`找不到「内容披露」开关，${hand}`); return; }
+  if (await evaluate(T, `${boxes}.length`) !== 2) { await click(T, SW); await waitFor(T, `${boxes}.length===2`, 5000); }
+  if (await evaluate(T, `${boxes}.length`) !== 2) { ctx.fail(`「内容披露」打开后没看到两个选项，${hand}`); return; }
   for (const [i, k] of ['your_brand', 'branded_content'].entries()) if (want.includes(k) !== await evaluate(T, `${boxes}[${i}].checked`)) { await evaluate(T, `(${boxes}[${i}].click(), 1)`); await sleep(500); }
   const got = await evaluate(T, `${boxes}.map(b=>b.checked)`);
   if (got[0] === want.includes('your_brand') && got[1] === want.includes('branded_content')) ctx.log(`内容披露：${want.map(k => ({ your_brand: '自己的品牌', branded_content: '付费合作' }[k])).join('、')}`);

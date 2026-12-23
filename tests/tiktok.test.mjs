@@ -65,11 +65,12 @@ const { default: tiktok } = await import('../engine/lib/platforms/tiktok.js');
 
 // 假上传页：kind = new | new12 | old。点击按「横坐标 = 元素编号」命中，和真实鼠标点击走同一条路
 // modals = 选「定时」后弹出的窗口 [标题, 按钮…]；点了同意按钮之后，opens 决定定时面板出不出来。noTag = 联想列表里没有的话题
+// more = 「Show more」本来就展开着；noOptions = 内容披露打开后没出现两个选项
 // start = 面板打开时选中的日期；days = 能选到几天以后；tour = 新功能导览的遮罩还在，会吃掉真实鼠标的第一下；picking = 日期下拉已经开着、还翻到了别的月
-function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = true, priv = false, shift = 0, reset = false, noTag = [], start = { y: 2026, m: 12, d: 23 }, days: reach = 400, tour = false, picking = false, dateText = '', grey = -1 } = {}) {
+function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = true, priv = false, shift = 0, reset = false, noTag = [], start = { y: 2026, m: 12, d: 23 }, days: reach = 400, tour = false, picking = false, dateText = '', grey = -1, more: opened = false, noOptions = false } = {}) {
   const els = []; let active = null, picker = false, open = '', month = picking ? { y: 2027, m: 3 } : { ...start }, posted = 0, popup = false, shown = []; const pressed = [];
   const el = (o = {}) => { const e = Object.defineProperties({ innerText: '', getAttribute: () => null, getClientRects: () => [1], scrollIntoView() {}, getBoundingClientRect: () => ({ x: els.indexOf(e), y: 0, width: 0, height: 0 }), focus() { active = e; }, click() { e.onclick && e.onclick(); }, dispatchEvent(v) { if (v.type === 'click') e.click(); }, querySelector: (s) => e.querySelectorAll(s)[0] || null, querySelectorAll: () => [] }, Object.getOwnPropertyDescriptors(o)); els.push(e); return e; };
-  const st = { date: { ...start }, hh: 0, mm: 30, caption: '', disclosed: false, boxes: [false, false], files: null, tags: [] };
+  const st = { date: { ...start }, hh: 0, mm: 30, caption: '', disclosed: false, boxes: [false, false], more: opened, touched: false, files: null, tags: [] };
   const M = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' '), p2 = (n) => String(n).padStart(2, '0');
   const hour = () => (st.hh + shift + 24) % 24, h12 = kind === 'new12';
   const clockText = () => h12 ? `${hour() % 12 || 12}:${p2(st.mm)} ${hour() >= 12 ? 'PM' : 'AM'}` : `${p2(hour())}:${p2(st.mm)}`;
@@ -99,8 +100,13 @@ function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = tr
   const col = (vals, set) => { const o = vals.map((v, i) => el({ innerText: String(v), getAttribute: (a) => a === 'data-disabled' ? String(+v === grey) : null, onclick() { set(v, i); if (reset) st.date = { ...start }; } })); return el({ opts: o, querySelectorAll: () => o }); };
   const range = (n, step = 1, from = 0) => Array.from({ length: n }, (_, i) => p2(i * step + from));
   const hours = h12 ? col(range(12, 1, 1), (v) => { st.hh = +v % 12 + (st.hh >= 12 ? 12 : 0); }) : col(range(24), (v) => { st.hh = +v; }), mins = col(range(12, 5), (v) => { st.mm = +v; }), mer = col(['AM', 'PM'], (_, i) => { st.hh = st.hh % 12 + i * 12; });
-  const sw = el({ onclick() { st.disclosed = !st.disclosed; } }), checks = [0, 1].map(i => el({ get checked() { return st.boxes[i]; }, onclick() { st.boxes[i] = !st.boxes[i]; } }));
-  const disc = el({ querySelectorAll: (s) => s.includes('.switch') ? [sw] : st.disclosed ? checks : [] });
+  // 内容披露的结构照 2026-12-23 真实页面记下的：开关收在「Show more」里，没展开时节点也在、但看不见，鼠标点它会落在页面左上角；
+  // 两个选项不在开关的容器里，在后面隔一个说明文字的兄弟节点里；再后面是别的设置项，那里的勾选框不能碰
+  const more = el({ onclick() { st.more = !st.more; } });
+  const sw = el({ getClientRects: () => st.more ? [1] : [], getBoundingClientRect: () => ({ x: st.more ? els.indexOf(sw) : 0, y: 0, width: 0, height: 0 }), onclick() { st.disclosed = !st.disclosed; } }), checks = [0, 1].map(i => el({ get checked() { return st.boxes[i]; }, onclick() { st.boxes[i] = !st.boxes[i]; } }));
+  const other = el({ checked: false, onclick() { st.touched = true; } }), aigc = el({ hasAttribute: (a) => a === 'data-e2e', querySelectorAll: () => [other] });
+  const opts = el({ hasAttribute: () => false, nextElementSibling: aigc, querySelectorAll: () => st.disclosed && !noOptions ? checks : [] }), about = el({ hasAttribute: () => false, nextElementSibling: opts });
+  const disc = el({ hasAttribute: () => true, nextElementSibling: about, querySelectorAll: (s) => s.includes('.switch') ? [sw] : [] });
   const sched = el({ querySelectorAll: (s) => kind.startsWith('new') ? { '.schedule-picker': [pDate, pTime], '.timezone-select': [el()], '.timezone-select input': label ? [el({ value: label })] : [] }[s] || [] : s === 'input' ? [timeOld, dateOld] : [] });
   // 弹窗结构照 2026-12-23 真实页面记下的：第一行是标题，底下两个 <button>。点哪个都会关掉，点了什么记在 pressed 里
   const dialog = ([title, ...buttons]) => { const b = buttons.map(t => el({ innerText: t, onclick() { pressed.push(t); shown = []; picker = opens && !/Cancel|取消/.test(t); } })); return el({ innerText: `${title}\nWhen you schedule a video…\n${buttons.join('\n')}`, querySelectorAll: () => b }); };
@@ -118,7 +124,7 @@ function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = tr
     if (s.endsWith('[role=dialog]')) return s.split(', ').includes('[role=dialog]') ? [tip, ...shown] : shown;   // 只写 [role=dialog] 会连新功能提示气泡一起数进来
     throw new Error(`假页面不认识 ${s}`);
   };
-  const one = (s) => s.startsWith('input[type=file]') ? file : s.includes('caption_container') ? (st.files ? box : null) : s.includes('postSchedule') ? radio : s === '.scheduled-picker' ? (picker ? sched : null) : s.includes('disclose_content') ? disc : s === '.react-joyride__overlay' ? (tour ? el({ onclick() { tour = false; } }) : null) : null;
+  const one = (s) => s.startsWith('input[type=file]') ? file : s.includes('caption_container') ? (st.files ? box : null) : s.includes('postSchedule') ? radio : s === '.scheduled-picker' ? (picker ? sched : null) : s.includes('disclose_content') ? disc : s.includes('advanced_settings') ? more : s === '.react-joyride__overlay' ? (tour ? el({ onclick() { tour = false; } }) : null) : null;
   const byId = (id) => pops[id] ? { r1: datePop, r2: timePop }[id] : null;
   const ctx = vm.createContext({ Number, NaN, window: {}, MouseEvent: class { constructor(type) { this.type = type; } }, Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: zone }) }) }, document: { querySelector: one, querySelectorAll: all, getElementById: byId } });
   let all_ = false, typedAt = -1e9, before = '';
@@ -240,8 +246,10 @@ test('没有定时、没有封面也能填；传完再核对一遍文案', async
 test('内容披露：写了才动，勾对应的那一项', async () => {
   for (const [d, want] of [[['your_brand'], [true, false]], [['branded_content'], [false, true]], [['your_brand', 'branded_content'], [true, true]]]) {
     page = fakePage(); const r = await fill({ caption: 'Hi', disclosure: d }, null);
-    assert.deepEqual(r.fail, []); assert.deepEqual(page.st.boxes, want);
+    assert.deepEqual(r.fail, []); assert.deepEqual(page.st.boxes, want); assert.equal(page.st.touched, false, '别的设置项不能碰');
   }
+  page = fakePage({ more: true }); assert.deepEqual((await fill({ caption: 'Hi', disclosure: ['your_brand'] }, null)).fail, [], '本来就展开着：不再点，免得收起来'); assert.deepEqual(page.st.boxes, [true, false]); assert.equal(page.st.more, true);
+  page = fakePage({ noOptions: true }); assert.match((await fill({ caption: 'Hi', disclosure: ['your_brand'] }, null)).fail.join(), /没看到两个选项/); assert.equal(page.st.touched, false);
   page = fakePage({ tour: true }); assert.deepEqual((await fill({ caption: 'Hi', disclosure: ['your_brand'] }, null)).fail, []); assert.deepEqual(page.st.boxes, [true, false]);
   page = fakePage(); await fill({ caption: 'Hi' }, null); assert.equal(page.st.disclosed, false);
   assert.deepEqual(['自己的品牌', 'Your brand', '付费合作', 'branded content', '无', ''].map(ttDisclosure), [['your_brand'], ['your_brand'], ['branded_content'], ['branded_content'], [], []]);
