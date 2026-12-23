@@ -38,6 +38,7 @@ test('traffic Chrome profiles keep local tabs/sessions separate and preserve the
         result.targetId = String(++this.next);
         this.rooms.push({ targetId: result.targetId, type:'page', url:params.url });
       }
+      if (method === 'Page.navigate') this.rooms.find(x => `${this.port}:${x.targetId}` === sessionId).url = params.url;
       if (method === 'Target.getTargets') result.targetInfos = this.rooms;
       if (method === 'Target.getTargetInfo') result.targetInfo = this.rooms.find(x => x.targetId === params.targetId);
       if (method === 'Target.attachToTarget') result.sessionId = `${this.port}:${params.targetId}`;
@@ -84,14 +85,20 @@ test('traffic Chrome profiles keep local tabs/sessions separate and preserve the
   assert.deepEqual(await withBrowser(context, () => chrome.debugger.sendCommand({tabId:primary.id}, 'Runtime.evaluate')), {value:'9333:1'});
   assert.deepEqual(await chrome.debugger.sendCommand({tabId:secondary.id}, 'Runtime.evaluate'), {value:'22333:1'});
   assert.deepEqual(await chrome.debugger.sendCommand({tabId:mate.id}, 'Runtime.evaluate'), {value:'9333:2'});
+  // 后台页开的时候就挂接了（primary、secondary、mate），最后一次是 primary 断开后重新挂接
   assert.deepEqual(trace.filter(([port, method]) => method === 'Target.attachToTarget'), [
-    ['9333', 'Target.attachToTarget', null, null],
     ['9333', 'Target.attachToTarget', null, null],
     ['22333', 'Target.attachToTarget', null, null],
     ['9333', 'Target.attachToTarget', null, null],
+    ['9333', 'Target.attachToTarget', null, null],
   ]);
+  // 切标签页只有 --foreground 才做
+  const argv = process.argv;
+  t.after(() => { process.argv = argv; });
+  process.argv = ['node', 'hub.mjs', 'run', 'dir', '--foreground'];
   await chrome.tabs.update(primary.id, {active:true});
   assert.ok(trace.some(([port, method])=>port==='9333' && method==='Target.activateTarget'));
+  process.argv = argv;
   const [adoptPrimary] = await adoptTargets(/\/adopt$/);
   const [adoptSecondary] = await withBrowser(context, () => adoptTargets(/\/adopt$/));
   assert.notEqual(adoptPrimary, adoptSecondary);

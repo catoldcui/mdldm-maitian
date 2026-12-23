@@ -23,6 +23,7 @@
 - `lib/platforms/x.js`、`lib/platforms/instagram.js`：定时按浏览器时区换算，不再固定按北京时间。
 - `lib/publish.js`：注册 TikTok；把定时的时间点和 `timezone` 交给适配器。
 - `lib/bundle.js`：加 TikTok 的字段规则；定时写错时的提示改了例子。
+- `lib/publish.js`、`lib/platforms/bilibili.js`：中控默认不切到前台（`hub run --foreground` 才切），要切前台的步骤在后台做，做不成时报错里提示这个开关。
 - `package.json`：新增，只记版本号。
 
 YouTube、TikTok、Instagram 的页面读法和时间换算放在 `../src/`（`youtube-studio.mjs`、`tiktok-studio.mjs`、`instagram-web.mjs`、`when.mjs`），和中控共用。

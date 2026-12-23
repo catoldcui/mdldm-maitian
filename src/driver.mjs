@@ -48,12 +48,12 @@ const tooOld = (id) => `${engineLabel()}还不支持 ${id}，已跳过`;
 // 跑一批平台；onState(st) 在每次状态变化时调用，st = {id, status, logs, tabId}
 export async function runBatch(project, batch, onState, onStall) {
   if (mode !== 'plugin') {
-    const { pub } = await load();
+    const { pub, shim } = await load();
     const [ok, missing] = split(pub, batch);
     const gone = missing.map(id => ({ id, status: '异常', logs: [{ kind: 'err', msg: tooOld(id) }] }));
     gone.forEach(onState);
     if (!ok.length) return gone;
-    const states = await pub.run(project, { rootPath: config.rootPath, timezone: timezone(), platforms: ok, onChange: (st) => onState(st), shouldStop: () => false });
+    const states = await pub.run(project, { rootPath: config.rootPath, timezone: timezone(), platforms: ok, foreground: shim.inForeground(),onChange: (st) => onState(st), shouldStop: () => false });
     return [...Object.values(states), ...gone];
   }
   const r = await bridge.panel('startRaw', [project, batch, config.rootPath]);

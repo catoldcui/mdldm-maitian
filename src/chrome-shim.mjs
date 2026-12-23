@@ -11,6 +11,11 @@ const BIN = process.platform === 'win32'
   ? ([process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA, 'C:\\Program Files'].filter(Boolean).map(d => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe')).find(p => fs.existsSync(p)) || 'chrome.exe')
   : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// 默认全程后台：不把专用 Chrome 弹到最前面，也不切走里面正看着的标签页。想看着它跑：hub run / submit 加 --foreground
+export const inForeground = () => ['run', 'submit'].includes(process.argv[2]) && process.argv.includes('--foreground');
+// 启动专用 Chrome 用的命令。macOS 上不抢焦点：open -g 不带到前台，-n 另起一个实例（平常用的 Chrome 开着时启动参数也不会丢）
+export const launchCommand = (args, { front = false, platform = process.platform, bin = BIN } = {}) =>
+  platform === 'darwin' && !front ? ['open', ['-g', '-n', '-a', bin.replace(/\/Contents\/MacOS\/[^/]+$/, ''), '--args', ...args]] : [bin, args];
 const context = new AsyncLocalStorage(), connections = new Map(), owners = new Map();
 let nextTab = 1000;
 function connection(options = config) {
@@ -26,7 +31,6 @@ export const launchChrome = (options) => current().launchChrome(options);
 export const adoptTargets = (re) => current().adoptTargets(re);
 export function closeConnection() { for (const c of connections.values()) c.closeConnection(); connections.clear(); }
 
-const FOREGROUND = ['run', 'submit'].includes(process.argv[2]);
 export const chrome = {
   runtime: { id: 'publish-hub' },
   scripting: { executeScript: async () => { throw new Error('专用 Chrome 里不支持 scripting'); } },
@@ -63,9 +67,12 @@ async function launchChrome({ foreground = false } = {}) {
     fs.mkdirSync(PROFILE, { recursive: true });
     const args = [`--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`, '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check',
       '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--window-size=1500,1000'];
-    const proc = spawn(BIN, args, { detached: true, stdio: 'ignore' });
+    const [cmd, argv] = launchCommand(args, { front: foreground || inForeground() });
+    const proc = spawn(cmd, argv, { detached: true, stdio: 'ignore' });
     let launchError;
     proc.on('error', e => { launchError = e; });
+    // open 自己退得很快，找不到 Chrome 时只看得到退出码
+    if (cmd === 'open') proc.on('exit', code => { if (code) launchError = new Error(`open 退出码 ${code}`); });
     proc.unref();
     for (let i = 0; i < 30; i++) { await sleep(500); if (launchError) throw new Error('专用 Chrome 启动失败：' + launchError.message); try { await version(); break; } catch { if (i === 29) throw new Error('专用 Chrome 没启动起来'); } }
   }
@@ -124,9 +131,21 @@ const chrome = {
   tabs: {
     async create({ url, active = false }) {
       await connect();
-      // 发布时（hub run / submit）新开的页面一律放到前台，麦当能实时看到进度，也避免选中的页面被挂成后台白屏
-      const { targetId } = await raw('Target.createTarget', { url: url || 'about:blank', background: !(active || FOREGROUND) });
+      // active 是登录页，--foreground 是想看着它跑；其余一律开在后台
+      const front = active || inForeground();
+      const { targetId } = await raw('Target.createTarget', { url: (front && url) || 'about:blank', background: !front });
       const id = nextTab++; tabs.set(id, { targetId }); byTarget.set(targetId, id); owners.set(id, api);
+      // 后台页默认是 hidden、不出帧（白屏）。先开空白页、打开模拟焦点再跳转，页面从加载起就当自己看得见、有焦点
+      if (!front) {
+        try {
+          const sid = await session(id);
+          await raw('Emulation.setFocusEmulationEnabled', { enabled: true }, sid);
+          if (url) await raw('Page.navigate', { url }, sid);
+        } catch (e) {
+          await api.chrome.tabs.remove(id).catch(() => {});
+          throw new Error(`后台开页失败：${e.message}（可以加 --foreground 重跑 hub run / submit）`);
+        }
+      }
       return { id, url, windowId: 1 };
     },
     async get(id) {
@@ -135,7 +154,8 @@ const chrome = {
       return { id, url: targetInfo.url, title: targetInfo.title, windowId: 1 };
     },
     async query() { return []; },
-    async update(id, { active } = {}) { await connect(); if (active) await raw('Target.activateTarget', { targetId: tabOf(id).targetId }); return { id }; },
+    // 切标签页只在 --foreground 时做：默认不动用户正看着的那一页，靠模拟焦点在后台做
+    async update(id, { active } = {}) { await connect(); if (active && inForeground()) await raw('Target.activateTarget', { targetId: tabOf(id).targetId }); return { id }; },
     async remove(ids) {
       await connect();
       for (const id of [].concat(ids)) { const t = tabs.get(id); if (!t) continue; await session(id).catch(() => {}); await raw('Target.closeTarget', { targetId: t.targetId }).catch(() => {}); tabs.delete(id); byTarget.delete(t.targetId); owners.delete(id); }

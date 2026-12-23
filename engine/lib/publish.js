@@ -76,7 +76,8 @@ function makeState(id, onChange) {
   return st;
 }
 
-// 有些步骤在后台标签页里做不成（比如要真实悬停的按钮）：短暂切到前台重试，做完切回用户原来的页面
+// 有些步骤在后台标签页里做不成（比如要真实悬停的按钮）：短暂切到前台重试，做完切回用户原来的页面。
+// 中控直连时只有 --foreground 才真的切（src/chrome-shim.mjs），默认靠模拟焦点在后台再做一次
 async function withFocus(tabId, fn) {
   const tab = await chrome.tabs.get(tabId);
   const [prev] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
@@ -126,7 +127,7 @@ export async function preflight(ids, { windowId, keepTabs = true } = {}) {
 
 /**
  * 跑一次分发。在扩展后台（service worker）里运行，关掉面板也不受影响。
- * opts: { rootPath: NAS 根目录绝对路径, platforms: [id], windowId, timezone: 读不到页面时区时用的 IANA 时区名, onChange(state), shouldStop() }
+ * opts: { rootPath: NAS 根目录绝对路径, platforms: [id], windowId, timezone: 读不到页面时区时用的 IANA 时区名, foreground: 是否 --foreground, onChange(state), shouldStop() }
  */
 export async function run(project, opts) {
   const b = project.data;
@@ -152,6 +153,8 @@ export async function run(project, opts) {
     if (opts.shouldStop()) { st.set('已停止'); continue; }
 
     const ad = ADAPTERS[id];
+    // 后台做不成时，报错里说一句能放到前台重跑；YouTube、TikTok、Instagram 本来就只在后台做
+    const hint = opts.foreground || ['youtube', 'tiktok', 'instagram'].includes(id) ? '' : '（可以加 --foreground 重跑）';
     const ctx = {
       // 平台可以单独指定视频（比如 Instagram 用转码后 1GB 以内的那份）
       p, video: abs(p.video || b.video), projectId: b.id, durationSec: b.durationSec || 0,
@@ -160,7 +163,8 @@ export async function run(project, opts) {
       schedule: b.schedule ? bjTime(b.schedule) : null,    // 北京时间各字段；null = 立即发布
       scheduleAt: b.schedule ? Date.parse(b.schedule) : null,   // 同一个时间点（毫秒），给按页面时区换算的平台用（YouTube、TikTok）
       timezone: opts.timezone || localZone(),
-      withFocus: (fn) => withFocus(ctx.tabId, fn),          // 后台做不成的步骤，短暂切到前台
+      withFocus: (fn) => withFocus(ctx.tabId, fn).catch((e) => { throw new Error(e.message + hint); }),   // 后台做不成的步骤
+      foregroundHint: hint,
     };
     try {
       // 用预检时在后台打开的页面，不抢用户正在看的页面
@@ -194,8 +198,8 @@ export async function run(project, opts) {
       if (ad.afterUpload) {
         try { await ad.afterUpload(ctx); }
         catch (e) {
-          st.note(`后台补封面没成功（${e.message}），切到这个页面重试一次`);
-          try { await withFocus(ctx.tabId, () => ad.afterUpload(ctx)); }
+          st.note(`后台补封面没成功（${e.message}），${opts.foreground ? '切到这个页面' : '在后台'}重试一次`);
+          try { await ctx.withFocus(() => ad.afterUpload(ctx)); }
           catch (e2) { st.fail(e2.message); }
         }
       }

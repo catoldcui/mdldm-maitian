@@ -67,7 +67,7 @@ export default {
     if (!await waitFor(T, `!!${TITLE}`, 30000)) throw new Error('上传后没有出现稿件表单');
     await sleep(1500);
 
-    // 封面：B 站的封面编辑器要渲染画布，后台标签页里做不成，切到前台做，做完回读确认
+    // 封面：B 站的封面编辑器要渲染画布，不出帧的后台标签页里做不成（--foreground 时切到前台做），做完回读确认
     const cover = ctx.cover('4x3');
     if (cover) {
       await ctx.withFocus(async () => {
@@ -76,7 +76,7 @@ export default {
           if (await evaluate(T, COVER_SET)) { ctx.log('封面：4:3（16:9 同步）'); return; }
           await evaluate(T, CLOSE_MODAL); await sleep(800);
         }
-        ctx.fail('封面没设上，请手动上传 4:3 封面');
+        ctx.fail(`封面没设上，请手动上传 4:3 封面${ctx.foregroundHint}`);
       });
     }
 
