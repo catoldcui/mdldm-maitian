@@ -3,11 +3,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { config } from './feishu.mjs';
 import * as bridge from './bridge.mjs';
-import { pluginDir, pluginInfo } from './plugin.mjs';
+import { pluginDir, engineLabel } from './plugin.mjs';
 
 export const mode = (process.env.HUB_DRIVER || config.driver || 'direct');
 export const sleep = bridge.sleep;
-let lib = null;   // 插件的 publish.js / cdp.js（direct 模式下在本进程里加载）
+let lib = null;   // 引擎的 publish.js / cdp.js（direct 模式下在本进程里加载）
 async function load() {
   if (lib) return lib;
   const shim = await import('./chrome-shim.mjs');
@@ -34,9 +34,9 @@ export async function withTab(url, fn, { wait = 8000 } = {}) {
 }
 export async function busy() { if (mode !== 'plugin') return false; const j = await bridge.panel('job', [], 30000); return !!(j && j.running); }
 
-// 商店里的插件版本还没有某个平台的适配器（比如新平台刚加、商店还在审核）：这几个平台先跳过并说明
+// 引擎里没有某个平台的适配器（比如 threads、快手、知乎）：这几个平台先跳过并说明
 const split = (pub, ids) => [ids.filter(id => pub.ADAPTERS[id]), ids.filter(id => !pub.ADAPTERS[id])];
-const tooOld = (id) => { const p = pluginInfo(); return `麦田发布助手 ${p.version || ''}（${p.source === 'store' ? '商店版' : '本地'}）还不支持 ${id}，等插件更新`; };
+const tooOld = (id) => `${engineLabel()}还不支持 ${id}，已跳过`;
 
 // 跑一批平台；onState(st) 在每次状态变化时调用，st = {id, status, logs, tabId}
 export async function runBatch(project, batch, onState, onStall) {
@@ -72,7 +72,7 @@ export async function links(project, ids) {
   if (mode === 'plugin') { const r = await bridge.panel('links', [project, ids], 600000); if (!r || !r.ok) throw new Error(r ? r.error : '没有响应'); return r.result; }
   return (await load()).pub.collectLinks(project, ids, {});
 }
-// 登录不需要插件代码：只开专用 Chrome 和页面（第一次还没装插件时也能用）
+// 登录不需要引擎代码：只开专用 Chrome 和页面
 export async function openForLogin(urls) { const shim = await import('./chrome-shim.mjs'); await shim.launchChrome({ foreground: true }); for (const u of urls) await shim.chrome.tabs.create({ url: u, active: true }); }
 export async function close() { if (lib) lib.shim.closeConnection(); }
 // 页面截图（存档用），返回 JPEG Buffer

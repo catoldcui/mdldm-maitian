@@ -1,7 +1,7 @@
 #!/bin/bash
 # 麦田一行安装：
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/CzzzzzzJ/mdldm-maitian/main/scripts/install.sh)"
-# 做的事：检查 git 和 Node（≥22.5）→ 把麦田下载到 ~/maitian/ → 运行安装向导（麦田发布助手从 Chrome 应用商店装）
+# 做的事：检查 git 和 Node（≥22.5）→ 把麦田下载到 ~/maitian/ → 运行安装向导（填写引擎随仓库自带，不用装插件）
 # 换目录：MAITIAN_HOME=~/somewhere bash -c "$(curl -fsSL …)"
 set -e
 DIR=${MAITIAN_HOME:-$HOME/maitian}
@@ -17,8 +17,8 @@ for R in mdldm-maitian; do
   if [ -d "$R/.git" ]; then say "更新 $R"; git -C "$R" pull --ff-only -q; else say "下载 $R"; for i in 1 2 3; do git clone --depth 1 "https://github.com/CzzzzzzJ/$R.git" && break; echo "下载失败，第 $i 次重试"; rm -rf "$R"; sleep 3; done; [ -d "$R/.git" ] || { echo "$R 下载失败，检查网络后重跑这条命令"; exit 1; }; fi
 done
 
-say "麦田发布助手（Chrome 插件）"
-echo "从 Chrome 应用商店装，安装向导最后会在麦田的专用 Chrome 里打开商店页，点「添加至 Chrome」即可，之后自动更新"
+say "填写引擎"
+echo "随仓库自带（engine/），不用装 Chrome 插件"
 
 say "发布 skill"
 L="$HOME/.claude/skills/maitian-publish"

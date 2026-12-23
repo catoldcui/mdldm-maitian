@@ -20,7 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { pathToFileURL } from 'node:url';
 import { pluginDir } from './plugin.mjs';
-// 字段规则来自麦田发布助手（默认是商店版，跟着插件自动更新）
+// 字段规则来自填写引擎（默认是本仓库 engine/ 里那份）
 const { validate } = await import(pathToFileURL(join(pluginDir(), 'lib', 'bundle.js')).href);
 
 const args = process.argv.slice(2);

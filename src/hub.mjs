@@ -24,7 +24,7 @@ import * as drv from './driver.mjs';
 import { SITE } from './site.mjs';
 import { learnOn, learnUrl, GROUP_URL } from './learn.mjs';
 import { validateProject } from './validate.mjs';
-import { STORE_URL, pluginInfo } from './plugin.mjs';
+import { STORE_URL, pluginInfo, pluginDir, engineLabel } from './plugin.mjs';
 import { xExisting, xSubmit, ytRows, ytSubmit, zszCourses, douyinTopics, igExisting, igSubmit, threadsExisting, threadsSubmit } from './checks.mjs';
 import { holdPublishLock } from './publish-lock.mjs';
 // 出错时附一次交流群和教程入口；每天最多一次，不刷屏（config.learnLinks = false 关掉）
@@ -399,9 +399,8 @@ async function metricsReport(list, { accounts = true } = {}) {
 }
 
 async function doctor(publishPlatforms) {
-  const p = pluginInfo();
-  if (!p.dir) throw new Error(`还没装麦田发布助手：运行 node src/hub.mjs login，在专用 Chrome 里从应用商店添加（${STORE_URL}）`);
-  console.log(`麦田发布助手：${p.source === 'store' ? '商店版' : '本地'} ${p.version || ''}`);
+  pluginDir();   // 引擎目录配错了，在开浏览器之前就报清楚
+  console.log(engineLabel());
   await drv.ensure();
   const only = opt('--only') ? opt('--only').split(',').filter(id => LOGIN_PAGES[id]) : null;
   const ids = (publishPlatforms || only || ALL()).filter(canPublish);
@@ -666,9 +665,10 @@ try {
     const loginIds = SITE?.salesOnly && !DISABLED.has('zsz') ? [...ALL(), 'zsz'] : ALL();
     const ids = only ? loginIds.filter(id => only.includes(id)) : loginIds;
     if (!ids.length) throw new Error('没有可打开的平台（都被停用了？）');
-    const p = pluginInfo(), needStore = ids.some(canPublish) && p.source !== 'local' && !p.dir;
+    // 默认用自带引擎，不用装插件；只有自己把 config.plugin 设成 store、又还没装时才顺带打开商店页
+    const needStore = config.plugin === 'store' && ids.some(canPublish) && pluginInfo().source === 'bundled';
     await drv.openForLogin([...(needStore ? [STORE_URL] : []), ...ids.map(i => LOGIN_PAGES[i])]);
-    if (needStore) console.log(`第一步：在专用 Chrome 里的应用商店页面点「添加至 Chrome」，装上麦田发布助手（之后 Chrome 会自动更新它）`);
+    if (needStore) console.log('config.plugin 是 store，但专用 Chrome 里还没装麦田发布助手：在打开的商店页点「添加至 Chrome」；没装之前先用自带的填写引擎');
     console.log(`专用 Chrome 已打开 ${ids.length} 个平台页面，登录完运行 hub doctor 检查`);
   }
   else if (cmd === 'metrics-accounts') { SKIP_METRICS = (opt('--skip') || '').split(','); await accountMetricsReport(); }

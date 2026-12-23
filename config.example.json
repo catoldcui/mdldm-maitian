@@ -3,7 +3,7 @@
 
   "feishuWebhook": "https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
 
-  "plugin": "store",
+  "plugin": "bundled",
   "bridge": "http://127.0.0.1:8765",
   "driver": "direct",
   "learnLinks": true,
