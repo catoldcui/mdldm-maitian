@@ -127,8 +127,8 @@ node src/hub.mjs doctor                 # 登录完检查各平台登录态和�
 ## 它做什么
 
 - **播种（发布）**：读 NAS 上的一期发布工程（成片、封面、各平台文案、定时），按批次在专用 Chrome 里填好各平台上传页。
-  - X、Instagram、自有站点：回读文案和定时一致后自动提交，只点一次。YouTube 写进 `auto` 也可以，默认在 `manual`。
-  - B站、抖音、小红书、视频号、YouTube、TikTok：**填好就停**，等你自己点「发布 / 定时发布」，守护进程巡检时提醒，同一期的提醒至少间隔 20 分钟。启用了快手时同样只填写、由你点发布。
+  - YouTube、TikTok、X、Instagram、Threads、自有站点：回读文案和定时一致后自动提交，只点一次。不想发就说一声，见「[先不发布](#先不发布)」。
+  - B站、抖音、小红书、视频号：**填好就停**，等你自己点「发布 / 定时发布」，守护进程巡检时提醒，同一期的提醒至少间隔 20 分钟。启用了快手时同样只填写、由你点发布。
   - 防重：库里已经到位的平台不再跑；同一期同时只有一个进程能上传（另一个 `hub run` / `hub submit` 会停下来）。X 定时列表、YouTube Studio（Videos 和 Shorts）、TikTok Studio、Instagram、Threads、站点后台已有同名的不再传。这些查重如果失败（网络、页面没读到、平台异常），该平台停在「待你点发布」并写明原因，不会当成没有重复继续上传；确认线上没有重复后，用 `hub run <目录> --force` 重跑。
 - **长势（流量和粉丝）**：每天上午采一次各期在各平台的播放和互动、各平台粉丝数；新一期头三天每 6 小时采一次。「账号作品」能单独查看 B站、抖音、小红书现有作品，不用登记发布工程。点「采集账号流量」或运行 `node src/hub.mjs metrics-accounts`；直连模式会自动启动专用 Chrome，首次需先登录。可在 `config.json` 中设置 `"accountTrafficAuto": true`，随每天的流量日报采集。失败时保留上次成功数据。
   - B站副号可在 `bilibiliAccounts` 配置（例如 `[{ "id": "second", "name": "副号" }]`）。副号需要 `direct` 模式并使用独立的调试端口和 Chrome 登录目录（默认按 ID 分配，亦可显式设置 `chromePort`、`chromeProfile`）。可填 `uid` 防止登错号；首次成功采集后也会校验历史归属。副号不参与发布。
@@ -147,7 +147,7 @@ node src/hub.mjs doctor                 # 登录完检查各平台登录态和�
 
 ## YouTube 英文界面和 TikTok
 
-**安装**：不用装插件。已经有 `config.json` 的话，把 `youtube` 从 `auto` 移到 `manual`，再把 `tiktok` 加进 `batches` 和 `manual`（照 `config.example.json`），然后登录：
+**安装**：不用装插件。已经有 `config.json` 的话，把 `tiktok` 加进 `batches`，`youtube` 和 `tiktok` 都写在 `auto` 里（照 `config.example.json`；写在 `manual` 里就只填好、不点发布），然后登录：
 
 ```bash
 node src/hub.mjs login --only youtube,tiktok
@@ -166,18 +166,49 @@ Tie a bowline in 20 seconds
 ```
 
 - 「内容披露」可以不写，不写就不动页面上的开关；可以写「自己的品牌」或「付费合作」。
-- 文案最多 4000 字、话题最多 50 个。定时的分钟要是 5 的倍数，一般只能定 10 天以内。
+- 文案最多 4000 字、话题最多 50 个。定时的分钟要是 5 的倍数，有的账号只能定 10 天以内，有的能到 30 天。
 - 封面不会自动设置，用 TikTok 自动截的画面，要换在页面上点 Edit cover。
 - 话题会从 TikTok 的联想列表里选同名的那一项。列表里没有的留成普通文字，填写记录里会写明是哪几个。
 - 第一次用定时，TikTok 会问能不能先把视频存到它那边（「Allow your video to be saved for scheduled posting?」）。麦田会替你点 Allow，并写进填写记录；中文界面的同一个弹窗也认。别的弹窗不点，停下来报出标题。
 
 **定时和时区**：`> 定时发布：2026-12-25 18:00` 按 `config.json` 的 `timezone` 解释（留空是本机时区）。要指定别的时区就写全：`2026-12-25T18:00:00+08:00`。填写时按页面实际显示的时区换算，填完读回来再核对一次，对不上就报错。X 和 Instagram 按浏览器的时区填，国内平台仍按北京时间填。Instagram 的定时只认中文界面。
 
-**两家都只填写**：填完停在「待你点发布」，最后一下由你点。发完后取链接：
+**填完会替你点发布**：有定时点 Schedule，没有定时点 Publish / Post，只点一次。点之前核对这些，有一项不对就不点，停在「待你点发布」并写明原因：
+
+- 填写没有报错，视频传完了；
+- 页面上的标题（YouTube）、文案（TikTok）、定时和 `publish.json` 一致；
+- 后台列表里没有同一条；
+- 提交按钮恰好一个、点得了、字对得上（有定时必须是 Schedule），页面上没有开着弹窗。
+
+点完去后台列表确认，确认上才记「已定时 / 已发布」和链接。没确认上，或弹出别的框，就停下来报给你，不点第二次；重跑也不会再传。到后台看过、确实没发出去，再运行 `node src/hub.mjs mark 工程目录名 tiktok planned` 重来。
+
+- 没有定时的 YouTube 视频会选「公开」。
+- 「面向儿童」固定选「不是」。给儿童看的视频请写 `publish:false`，自己改好再发。
+- 发布按钮的位置和字在真实页面上核对过，**点下去这一步还没在真实页面上试过**（2026-12-23）。第一次用，点完请到后台看一眼。
+
+手动取链接：
 
 ```bash
 node src/hub.mjs status
 node src/hub.mjs sync 工程目录名 --only youtube,tiktok
+```
+
+### 先不发布
+
+三种写法，填好后都停在「待你点发布」，对所有自动提交的平台都有效：
+
+| 写法 | 管多久 |
+|---|---|
+| `publish.json` 最外层写 `"publish": false` | 这一期所有平台 |
+| `publish.json` 里某个平台写 `"publish": false` | 这一期的这一家 |
+| `node src/hub.mjs run 工程目录 --no-publish` | 只管这一次运行 |
+
+要一直这样，就把平台写进 `config.json` 的 `manual`。自有站点和 X 长文模式填好就等于发出去，说了不发布就不会开始。
+
+之后要发，可以自己在页面上点，也可以运行下面这条，它会照样核对一遍再点（支持 `youtube`、`tiktok`、`x`、`instagram`、`threads`）：
+
+```bash
+node src/hub.mjs submit 工程目录名 tiktok
 ```
 
 ## 各平台的坑（实战总结）
@@ -243,7 +274,7 @@ node src/hub.mjs daemon                     # 常驻（install-launchd.sh 装的
 | `timezone` | 时区名，如 `America/Los_Angeles`；留空用本机时区。发布素材里没写时区的定时按它解释；YouTube、TikTok 页面读不到时区时也用它 |
 | `rootPath` / `nasUrl` | 发布工程根目录；NAS 掉线或被挂到「…-1」时守护进程会自己卸掉重挂 |
 | `batches` | 上传批次。一次传太多平台会互相抢带宽导致超时，建议国内两两一批。快手默认不启用，要发就加进批次（并放进 `manual`），例如 `["kuaishou"]` |
-| `auto` / `manual` | 自动提交 / 等你点发布的平台 |
+| `auto` / `manual` | 自动提交 / 等你点发布的平台。只是某一期先不发，见「[先不发布](#先不发布)」 |
 | `schedules.sales` / `schedules.daemon` | 小鹅通同步和守护巡检各自默认每 60 分钟运行。在「系统 → 自动调度」分别选择间隔分钟数或每日的北京时间，保存后生效；发布前登录检查与计划发现不受例行巡检时间限制 |
 | `keepAlive` | 容易掉登录的平台（视频号），定时刷一下保活 |
 | `disabled` | 停用的平台（如 `["instagram"]`）：不体检、不打开登录页、不发布、不采粉丝。网页「系统 → 平台」里也能开关 |
