@@ -1,4 +1,5 @@
 import { evaluate, setFiles, sleep, waitFor, typeLines, click, send } from '../cdp.js';
+import { PAGE_ZONE, pageWall } from '../../../src/when.mjs';
 
 // Instagram 网页版：创建 → 帖子 → 选视频 → 比例「原版」→ 封面 → 配文 → （定时）→ 你点「分享」。
 // 网页上传的视频一律按 Reels 发；前端上限 20 分钟、1GB（PolarisCreationConstants）。
@@ -34,7 +35,7 @@ const PATCH = `(async()=>{
   return 'patched';
 })()`;
 
-// 定时：「定时发布内容」开关 → 日期（月历，按北京时间，浏览器时区就是本机时区）→ 时、分两个输入框（24 小时制）。
+// 定时：「定时发布内容」开关 → 日期（月历，按浏览器时区）→ 时、分两个输入框（24 小时制）。
 // 打开开关后右上角「分享」会变成「预设发布时间」，仍由你来点。
 const SCHED_LABEL = anyText(L('定时发布内容', 'Schedule this post', 'Schedule post'));
 const SWITCH = `(()=>{let c=${SCHED_LABEL};for(let i=0;i<4&&c;i++){c=c.parentElement;const b=c&&c.querySelector('input[role=switch],input[type=checkbox]');if(b)return b}return null})()`;
@@ -55,7 +56,7 @@ async function typeDigits(T, expr, digits) {
 }
 
 async function schedule(ctx) {
-  const T = ctx.tabId, s = ctx.schedule;
+  const T = ctx.tabId, s = pageWall(ctx.scheduleAt, await evaluate(ctx.tabId, PAGE_ZONE), ctx.timezone);
   const on = await evaluate(T, `(()=>{const b=${SWITCH};return b?b.checked:null})()`);
   if (on === null) { ctx.fail('找不到「定时发布内容」开关，请手动设置定时'); return; }
   if (!on) await realClick(T, SWITCH, '定时发布内容');

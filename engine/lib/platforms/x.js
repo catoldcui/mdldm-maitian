@@ -1,10 +1,11 @@
 import { evaluate, setFiles, sleep, waitFor, focusEnd, typeLines } from '../cdp.js';
+import { PAGE_ZONE, pageWall } from '../../../src/when.mjs';
 
 const BOX = `document.querySelector('[data-testid=tweetTextarea_0]')`;
 
 // 定时：发帖框的日历按钮 → 月、日、年、时（24 小时）、分五个下拉框 → Confirm
 async function schedule(ctx) {
-  const T = ctx.tabId, s = ctx.schedule;
+  const T = ctx.tabId, s = pageWall(ctx.scheduleAt, await evaluate(ctx.tabId, PAGE_ZONE), ctx.timezone);   // X 按浏览器时区定时
   if (!await evaluate(T, `(()=>{const b=document.querySelector('[data-testid=scheduleOption]'); if(!b) return false; b.click(); return true})()`)) { ctx.fail('找不到定时按钮'); return; }
   if (!await waitFor(T, `document.querySelectorAll('[role=dialog] select').length>=5`, 15000)) { ctx.fail('定时弹窗没打开'); return; }
   await sleep(500);

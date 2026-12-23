@@ -2,7 +2,7 @@
 import { evaluate, withTab, sleep, click } from './driver.mjs';
 import { SITE } from './site.mjs';
 import { timezone } from './timezone.mjs';
-import { parseDate } from './when.mjs';
+import { parseDate, PAGE_ZONE, pageWall } from './when.mjs';
 import { ytList, ytSame, ytCheckSchedule, YT_SCHEDULE, YT_SCHEDULE_BTN, YT_PUBLISH_BTN } from './youtube-studio.mjs';
 
 const firstLine = (t) => t.split('\n')[0].trim();
@@ -44,7 +44,7 @@ export async function xSubmit(tabId, text, scheduleIso) {
   const got = await evaluate(tabId, `(()=>{const b=${BOX};return b.value!=null?b.value:b.innerText})()`);
   if (got.replace(/\s+/g, '') !== text.replace(/\s+/g, '')) return { ok: false, reason: 'X 发帖框里的文案和 publish.json 不一致' };
   if (scheduleIso) {
-    const d = new Date(scheduleIso), tz = { timeZone: 'Asia/Shanghai' };
+    const d = new Date(scheduleIso), tz = { timeZone: pageWall(+d, await evaluate(tabId, PAGE_ZONE), timezone()).zone };   // X 按浏览器时区显示
     const day = new Intl.DateTimeFormat('en-US', { ...tz, month: 'short', day: 'numeric', year: 'numeric' }).format(d);
     const hm = new Intl.DateTimeFormat('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
     const sched = await evaluate(tabId, `(document.body.innerText.match(/Will send on[^\\n]*/)||[''])[0]`);
@@ -168,8 +168,7 @@ export async function igSubmit(tabId, caption, scheduleIso) {
   if (norm(await evaluate(tabId, `${BOX}.innerText`)) !== norm(caption)) return { ok: false, reason: 'Instagram 配文和 publish.json 不一致' };
   const want = scheduleIso ? '预设发布时间' : '分享';
   if (scheduleIso) {
-    const d = new Date(Date.parse(scheduleIso) + 8 * 3600e3);
-    const exp = `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()} ${d.getUTCHours()}:${d.getUTCMinutes()}`;
+    const w = pageWall(Date.parse(scheduleIso), await evaluate(tabId, PAGE_ZONE), timezone()), exp = `${w.y}-${w.m}-${w.d} ${w.hh}:${w.mm}`;
     const got = await evaluate(tabId, `(()=>{const t=${DLG};const m=t.match(/(\\d{4})年(\\d{1,2})月(\\d{1,2})日/);const h=document.querySelector('[role=dialog] input[aria-label=Hours]'),mi=document.querySelector('[role=dialog] input[aria-label=Minutes]');return (m?[+m[1],+m[2],+m[3]].join('-'):'')+' '+(h?+h.getAttribute('aria-valuenow'):'')+':'+(mi?+mi.getAttribute('aria-valuenow'):'')})()`);
     if (got !== exp) return { ok: false, reason: `Instagram 定时不对：页面是 ${got}，应该是 ${exp}` };
   }

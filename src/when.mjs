@@ -104,6 +104,13 @@ export function pickZone({ label, pageZone, fallback, at, now = Date.now() }) {
   return zone ? { zone } : { error: `页面标的时区是「${String(label).trim()}」，和浏览器时区 ${pageZone || '（读不到）'}、config.timezone ${fallback || '（没配）'} 都对不上` };
 }
 
+// 页面上没标时区的平台（X、Instagram）：按浏览器自己的时区显示
+export const PAGE_ZONE = `Intl.DateTimeFormat().resolvedOptions().timeZone||''`;
+export function pageWall(at, pageZone, fallback) {
+  const zone = [pageZone, fallback].find(validZone) || 'Asia/Shanghai', w = wallTime(at, zone);
+  return { ...w, zone, text: `${wallText(w)}（${zone}）` };
+}
+
 // 核对：把页面上读回来的日期、时间按时区换回时间点，再和计划的时间点比（不是拿字符串比字符串）
 export function checkWall(dateText, clockText, zone, at) {
   const d = parseDate(dateText), c = parseClock(clockText), shown = `${String(dateText || '').trim()} ${String(clockText || '').trim()}`.trim() || '没设';
