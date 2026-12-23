@@ -50,7 +50,7 @@
 | 部分 | 做什么 | 在哪 |
 |---|---|---|
 | 发布 skill | 让 AI 助手（Claude Code / Codex）看片、写各平台文案、生成发布工程并校验 | 本仓库 [`skills/maitian-publish`](skills/maitian-publish/SKILL.md) |
-| 麦田发布助手 | Chrome 插件，各平台适配器：打开上传页、传视频和封面、填文案、设定时 | [Chrome 应用商店](https://chromewebstore.google.com/detail/eaaipbilkhibicihiollecmbpneikpnj)（装进麦田的专用 Chrome，自动更新） |
+| 填写引擎 | 各平台适配器：打开上传页、传视频和封面、填文案、设定时 | 本仓库 [`engine/`](engine/SOURCE.md)（从麦田发布助手 0.5.1 拷入，不用装插件） |
 | 麦田（本仓库） | 分发计划、调度、防重、等你点发布、取链接、采数据、网页大屏、飞书通知 | 本仓库 |
 
 链路：成片 → skill 写「发布素材.md」→ 生成 `publish.json` → `hub plan` 进分发计划 → `hub run` 分批填写 → 国内平台你点发布 → 到点取链接 → 每天采数据 → 大屏和飞书卡片。
@@ -73,7 +73,7 @@
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/CzzzzzzJ/mdldm-maitian/main/scripts/install.sh)"
 ```
 
-下载麦田和发布助手到 `~/maitian/`、接上发布 skill、打开安装向导；向导问完几个问题，生成配置、装好开机自启、打开各平台登录页。需要 macOS、Node.js ≥ 22.5、Google Chrome。
+下载麦田到 `~/maitian/`、接上发布 skill、打开安装向导；向导问完几个问题，生成配置、装好开机自启、打开各平台登录页。需要 macOS、Node.js ≥ 22.5、Google Chrome。
 
 Windows（社区贡献，感谢 [ajin558](https://github.com/ajin558)）：
 
@@ -110,7 +110,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-window
 ```bash
 git clone https://github.com/CzzzzzzJ/mdldm-maitian.git && cd mdldm-maitian
 node src/demo.mjs                       # 先用假数据看看效果：http://localhost:8788/?key=demo
-node src/init.mjs                       # 安装向导：检查环境、生成 config.json、装开机自启；在专用 Chrome 里从应用商店添加麦田发布助手、登录各平台
+node src/init.mjs                       # 安装向导：检查环境、生成 config.json、装开机自启；在专用 Chrome 里登录各平台
 node src/hub.mjs doctor                 # 登录完检查各平台登录态和上传页（不上传、不填写）
 ```
 
@@ -121,15 +121,15 @@ node src/hub.mjs doctor                 # 登录完检查各平台登录态和�
 | 级别 | 你能得到 | 要装的 | 大概时间 |
 |---|---|---|---|
 | L1 只看数据 | 各平台粉丝、已发作品的播放互动、大屏、飞书日报 | 麦田；专用 Chrome 里登录各平台；已发的期用 `hub adopt` 登记 | 30 分钟 |
-| L2 分发 | 一期一次填好七个平台，定时，自动取链接 | + [麦田发布助手](https://chromewebstore.google.com/detail/eaaipbilkhibicihiollecmbpneikpnj)（应用商店装进专用 Chrome）；+ 发布 skill（或手写 `publish.json`） | 再 1 小时 |
+| L2 分发 | 一期一次填好七个平台，定时，自动取链接 | + 发布 skill（或手写 `publish.json`）；填写引擎随仓库自带 | 再 1 小时 |
 | L3 转化 | 每期带来的注册和收入 | + 你自己的站点按 `src/site.mjs` 的接口接入 | 看站点 |
 
 ## 它做什么
 
 - **播种（发布）**：读 NAS 上的一期发布工程（成片、封面、各平台文案、定时），按批次在专用 Chrome 里填好各平台上传页。
-  - X、YouTube、Instagram、自有站点：回读文案和定时一致后自动提交，只点一次。
-  - B站、抖音、小红书、视频号：**填好就停**，等你自己点「发布 / 定时发布」，守护进程巡检时提醒，同一期的提醒至少间隔 20 分钟。启用了快手时同样只填写、由你点发布。
-  - 防重：库里已经到位的平台不再跑；同一期同时只有一个进程能上传（另一个 `hub run` / `hub submit` 会停下来）。X 定时列表、YouTube Studio、Instagram、Threads、站点后台已有同名的不再传。这些查重如果失败（网络、页面没读到、平台异常），该平台停在「待你点发布」并写明原因，不会当成没有重复继续上传；确认线上没有重复后，用 `hub run <目录> --force` 重跑。
+  - X、Instagram、自有站点：回读文案和定时一致后自动提交，只点一次。YouTube 写进 `auto` 也可以，默认在 `manual`。
+  - B站、抖音、小红书、视频号、YouTube、TikTok：**填好就停**，等你自己点「发布 / 定时发布」，守护进程巡检时提醒，同一期的提醒至少间隔 20 分钟。启用了快手时同样只填写、由你点发布。
+  - 防重：库里已经到位的平台不再跑；同一期同时只有一个进程能上传（另一个 `hub run` / `hub submit` 会停下来）。X 定时列表、YouTube Studio（Videos 和 Shorts）、TikTok Studio、Instagram、Threads、站点后台已有同名的不再传。这些查重如果失败（网络、页面没读到、平台异常），该平台停在「待你点发布」并写明原因，不会当成没有重复继续上传；确认线上没有重复后，用 `hub run <目录> --force` 重跑。
 - **长势（流量和粉丝）**：每天上午采一次各期在各平台的播放和互动、各平台粉丝数；新一期头三天每 6 小时采一次。「账号作品」能单独查看 B站、抖音、小红书现有作品，不用登记发布工程。点「采集账号流量」或运行 `node src/hub.mjs metrics-accounts`；直连模式会自动启动专用 Chrome，首次需先登录。可在 `config.json` 中设置 `"accountTrafficAuto": true`，随每天的流量日报采集。失败时保留上次成功数据。
   - B站副号可在 `bilibiliAccounts` 配置（例如 `[{ "id": "second", "name": "副号" }]`）。副号需要 `direct` 模式并使用独立的调试端口和 Chrome 登录目录（默认按 ID 分配，亦可显式设置 `chromePort`、`chromeProfile`）。可填 `uid` 防止登错号；首次成功采集后也会校验历史归属。副号不参与发布。
 - **收成（转化，可选）**：接上自有站点后，看注册、会员、订单、收入从哪个渠道、哪一期来。
@@ -144,6 +144,40 @@ node src/hub.mjs doctor                 # 登录完检查各平台登录态和�
 在「档案」打开一期后，在「查看或编辑本地档案」可填写视频系列、期数及审核备注，或保存修改后的本地文案。使用时须设置网页访问口令或启用登录。没有填写系列或期数的历史记录仍可使用；原始文案保留在原来的档案栏目。
 
 这些修改只存到本地档案，不会改写发布工程和原始存档，也不会更新任何平台上的作品。「恢复原文案」清除该平台的本地修改，点击保存后生效。
+
+## YouTube 英文界面和 TikTok
+
+**安装**：不用装插件。已经有 `config.json` 的话，把 `youtube` 从 `auto` 移到 `manual`，再把 `tiktok` 加进 `batches` 和 `manual`（照 `config.example.json`），然后登录：
+
+```bash
+node src/hub.mjs login --only youtube,tiktok
+```
+
+**YouTube**：Studio 用中文或英文界面都行，不用切换。竖版短片不需要封面。
+
+**TikTok**：发布素材里加一节，整节就是文案，话题写在末尾：
+
+```markdown
+## 十二、TikTok
+**内容披露：** 自己的品牌
+Tie a bowline in 20 seconds
+
+#knots #howto
+```
+
+- 「内容披露」可以不写，不写就不动页面上的开关；可以写「自己的品牌」或「付费合作」。
+- 文案最多 4000 字、话题最多 50 个。定时的分钟要是 5 的倍数，一般只能定 10 天以内。
+- 封面不会自动设置，用 TikTok 自动截的画面，要换在页面上点 Edit cover。
+- 第一次用定时，TikTok 可能弹出一个要你同意的说明。麦田不替你点，会停下来写明原因。
+
+**定时和时区**：`> 定时发布：2026-12-25 18:00` 按 `config.json` 的 `timezone` 解释（留空是本机时区）。要指定别的时区就写全：`2026-12-25T18:00:00+08:00`。填写时按页面实际显示的时区换算，填完读回来再核对一次，对不上就报错。X 和 Instagram 按浏览器的时区填，国内平台仍按北京时间填。Instagram 的定时只认中文界面。
+
+**两家都只填写**：填完停在「待你点发布」，最后一下由你点。发完后取链接：
+
+```bash
+node src/hub.mjs status
+node src/hub.mjs sync 工程目录名 --only youtube,tiktok
+```
 
 ## 各平台的坑（实战总结）
 
@@ -162,7 +196,7 @@ node src/hub.mjs doctor                 # 登录完检查各平台登录态和�
             ┌────────────── Mac（常开）──────────────┐
 NAS 发布工程 │  hub.mjs 守护进程 ──── 专用 Chrome（CDP 9333）── 各平台创作者后台
 publish.json ─▶│     │  ▲                 ▲                       │
-成片/封面     │     │  │ 平台适配器（麦田发布助手 lib/）       │
+成片/封面     │     │  │ 平台适配器（engine/lib/）             │
             │     ▼  │                                          │
             │  SQLite（data/hub.db） ── web.mjs（麦田网页 :8787）── 手机/电脑（可选 Cloudflare 隧道）
             │     │                                              │
@@ -170,8 +204,8 @@ publish.json ─▶│     │  ▲                 ▲                       �
             └───────────────────────────────────────────────┘
 ```
 
-- 平台填写逻辑在 [麦田发布助手](https://chromewebstore.google.com/detail/eaaipbilkhibicihiollecmbpneikpnj)（Chrome 插件）里。插件从应用商店装进麦田的专用 Chrome 后由 Chrome 自动更新，麦田直接加载专用 Chrome 里这份插件的发布引擎（`src/plugin.mjs`），平台改版时插件更新一次，所有人自动生效。`src/chrome-shim.mjs` 在 Node 里模拟插件需要的 `chrome.tabs` / `chrome.debugger`。
-- 发布工程 `publish.json` 由 `src/make-publish.mjs` 从一份 Markdown 发布素材生成，`src/validate.mjs` 校验（字数、禁词、封面比例、成片 faststart 等），字段规则跟着插件走。
+- 平台填写逻辑在 `engine/lib/`（来源和改动见 `engine/SOURCE.md`），由 `src/plugin.mjs` 决定用哪一份。`src/chrome-shim.mjs` 在 Node 里模拟它需要的 `chrome.tabs` / `chrome.debugger`。
+- 发布工程 `publish.json` 由 `src/make-publish.mjs` 从一份 Markdown 发布素材生成，`src/validate.mjs` 校验（字数、禁词、封面比例、成片 faststart 等），字段规则在 `engine/lib/bundle.js`。
 
 </details>
 
@@ -204,7 +238,8 @@ node src/hub.mjs daemon                     # 常驻（install-launchd.sh 装的
 
 | 项 | 说明 |
 |---|---|
-| `plugin` | `store`（默认）：用专用 Chrome 里从应用商店装的麦田发布助手 |
+| `plugin` | `bundled`（默认）：用仓库自带的 `engine/`。`store`：用专用 Chrome 里从应用商店装的麦田发布助手，没装就退回自带的；商店版没有 TikTok，也不认英文 YouTube。`local`：用 `pluginDir` 指的目录 |
+| `timezone` | 时区名，如 `America/Los_Angeles`；留空用本机时区。发布素材里没写时区的定时按它解释；YouTube、TikTok 页面读不到时区时也用它 |
 | `rootPath` / `nasUrl` | 发布工程根目录；NAS 掉线或被挂到「…-1」时守护进程会自己卸掉重挂 |
 | `batches` | 上传批次。一次传太多平台会互相抢带宽导致超时，建议国内两两一批。快手默认不启用，要发就加进批次（并放进 `manual`），例如 `["kuaishou"]` |
 | `auto` / `manual` | 自动提交 / 等你点发布的平台 |

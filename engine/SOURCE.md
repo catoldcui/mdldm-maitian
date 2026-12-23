@@ -16,8 +16,19 @@
 
 ## 改了什么
 
-第一个提交是原样拷贝，逐字节一致。之后的修改都在单独的提交里，用下面这条命令看全部差异（在仓库根目录跑）：
+第一个提交（22f13a7）是原样拷贝，逐字节一致。之后改了：
+
+- `lib/platforms/youtube.js`：中文和英文 Studio 都认；定时按页面显示的时区换算并核对；取链接同时看 Videos 和 Shorts；没有说明、没有封面也能填。
+- `lib/platforms/tiktok.js`：新增。
+- `lib/platforms/x.js`、`lib/platforms/instagram.js`：定时按浏览器时区换算，不再固定按北京时间。
+- `lib/publish.js`：注册 TikTok；把定时的时间点和 `timezone` 交给适配器。
+- `lib/bundle.js`：加 TikTok 的字段规则；定时写错时的提示改了例子。
+- `package.json`：新增，只记版本号。
+
+YouTube 和 TikTok 的页面读法、时间换算放在 `../src/`（`youtube-studio.mjs`、`tiktok-studio.mjs`、`when.mjs`），和中控共用。
+
+看全部差异（在仓库根目录跑）：
 
 ```
-git log --oneline -- engine
+git diff 22f13a7 -- engine
 ```
