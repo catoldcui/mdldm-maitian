@@ -51,6 +51,26 @@ test('定时落在夏令时跳过的那一小时、时区名写错、分钟不�
   const odd = run(t, md({ time: `${day} 18:03` })); assert.equal(odd.status, 1); assert.match(odd.out, /5 的整数倍/);
 });
 
+test('评论链接：头部管整期，写在 YouTube / TikTok 节里只管那一家，不混进文案；写给国内平台报错', (t) => {
+  const L = 'https://example.com/guide', head = (s) => md().replace('> 序号：1\n', `> 序号：1\n${s}`);
+  assert.ok(!('comment' in run(t, md()).pj));
+  assert.deepEqual(run(t, head(`> 评论链接：${L}\n`)).pj.comment, { link: L });
+  assert.deepEqual(run(t, head(`> 评论链接：${L}\n> 评论文字：Full guide:\n`)).pj.comment, { link: L, text: 'Full guide:' });
+  const one = run(t, md({ extra: `**评论链接：** ${L}\n**评论文字：** Hi\n` })); assert.equal(one.status, 0, one.out);
+  assert.deepEqual(one.pj.platforms.tiktok, { covers: [], caption: CAPTION, comment: { link: L, text: 'Hi' } }); assert.ok(!('comment' in one.pj) && !('comment' in one.pj.platforms.youtube));
+  const yt = run(t, md().replace('**标签：**\nknots, how to\n', `**标签：**\nknots, how to\n**评论链接：** ${L}\n`)).pj.platforms.youtube; assert.deepEqual(yt.comment, { link: L }); assert.deepEqual(yt.tags, ['knots', 'how to']);
+  assert.ok(!('comment' in run(t, md({ extra: '**评论链接：**\n' })).pj.platforms.tiktok), '留空等于没写');
+  assert.match(run(t, head('> 评论链接：example.com\n')).out, /整期：评论链接/);
+  const cn = run(t, `${md()}\n\n## 四、小红书\n**标题：**\n绳结\n**正文：**\n一分钟学会\n**评论链接：** ${L}\n`); assert.match(cn.out, /小红书：不能写评论链接/); assert.equal(cn.pj.platforms.xhs.body, '一分钟学会');
+  assert.match(run(t, `${md()}\n\n## 八、X\nA knot.\n**评论链接：** ${L}\n`).out, /X：不能写评论链接/);
+});
+
+test('重新生成：手动写的评论留着并说出来，素材里写了就以素材为准', (t) => {
+  const old = { comment: { link: 'https://example.com/old', text: 'Old' }, platforms: { youtube: { comment: { link: 'https://example.com/yt' } } } };
+  const kept = run(t, md(), { old }); assert.deepEqual(kept.pj.comment, old.comment); assert.deepEqual(kept.pj.platforms.youtube.comment, old.platforms.youtube.comment); assert.match(kept.out, /整期：素材里没写评论，保留了/); assert.match(kept.out, /youtube：素材里没写评论/);
+  const r = run(t, md().replace('> 序号：1\n', '> 序号：1\n> 评论链接：https://example.com/new\n'), { old: { comment: old.comment } }); assert.deepEqual(r.pj.comment, { link: 'https://example.com/new' }); assert.doesNotMatch(r.out, /保留了/);
+});
+
 test('内容披露：写了才有，看不懂会提醒', (t) => {
   assert.deepEqual(run(t, md({ extra: '**内容披露：** 自己的品牌\n' })).pj.platforms.tiktok, { covers: [], caption: CAPTION, disclosure: ['your_brand'] });
   assert.deepEqual(run(t, md({ extra: '**内容披露：** 付费合作\n' })).pj.platforms.tiktok.disclosure, ['branded_content']);

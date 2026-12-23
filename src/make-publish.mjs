@@ -14,6 +14,7 @@
 //   ## 九、Instagram 整节就是配文（链接点不了，话题标签写在末尾）
 //   ## 十一、Threads  整节就是帖子（≤500 字；「> 」开头的说明行会去掉；可选一行「**话题：** xxx」，只能 1 个）
 //   ## 十二、TikTok   整节就是文案（话题写在末尾；「> 」开头的说明行会去掉；可选一行「**内容披露：** 自己的品牌」或「付费合作」，不写就不动那个开关）
+//   评论（可选，只有 YouTube 和 TikTok）：头部「> 评论链接：https://…」「> 评论文字：一句话」管整期；只管一家的，在那一节里写一行「**评论链接：** https://…」「**评论文字：** 一句话」
 // 工程目录里：成片.mp4、封面/cover-3x4.png、cover-4x3.png、cover-16x9.jpg（有哪个用哪个）
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, basename, dirname, sep } from 'node:path';
@@ -43,10 +44,11 @@ md.split(/\n(?=## )/).forEach(chunk => {
   const m = chunk.match(/^## (?:[一二三四五六七八九十〇]+、)?(.+)\n/);
   if (m) sections[m[1].trim()] = chunk.slice(m[0].length).replace(/\n---\s*$/, '').trim();
 });
-const sec = (name) => {
-  const k = Object.keys(sections).find(x => x.startsWith(name));
-  return k ? sections[k] : null;
-};
+// 各节里的评论两行先拿走，免得混进文案。写在国内平台的节里也照样拿出来，交给校验去报错
+const COMMENT = { 链接: 'link', 文字: 'text' }, comments = {};
+for (const k of Object.keys(sections)) sections[k] = sections[k].replace(/^\*\*评论(链接|文字)：\*\*[ \t]*(.*)$\n?/gm, (_, f, v) => { if (v.trim()) (comments[k] ??= {})[COMMENT[f]] = v.trim(); return ''; }).trim();
+const secKey = (name) => Object.keys(sections).find(x => x.startsWith(name));
+const sec = (name) => { const k = secKey(name); return k ? sections[k] : null; };
 // 取 **标签：** 后到下一个 **xx：** 之前的内容
 function field(text, label) {
   const re = new RegExp(`\\*\\*${label}：\\*\\*[^\\n]*\\n([\\s\\S]*?)(?=\\n\\*\\*[^*\\n]+：\\*\\*|$)`);
@@ -106,6 +108,9 @@ if ((s = sec('TikTok'))) {
   platforms.tiktok = { covers: [], caption: clean(s.replace(t ? t[0] : '', '').split('\n').filter(l => !/^>/.test(l)).join('\n')), ...(d.length ? { disclosure: d } : {}) };
 }
 
+for (const [id, name] of Object.entries({ bilibili: 'B站', xhs: '小红书', douyin: '抖音', channels: '视频号', kuaishou: '快手', zhihu: '知乎', youtube: 'YouTube', x: 'X', instagram: 'Instagram', threads: 'Threads', tiktok: 'TikTok' })) if (platforms[id] && comments[secKey(name)]) platforms[id].comment = comments[secKey(name)];
+const cmLink = header('评论链接'), cmText = header('评论文字');
+
 // 成片时长（秒）：有 ffprobe 就读出来，给需要时长的平台用
 let durationSec;
 if (video) {
@@ -124,6 +129,7 @@ const out = {
   ...(files.includes('字幕.srt') ? { subtitle: '字幕.srt' } : {}),
   requiredTags: require_ ? [require_] : [],
   ...(schedule ? { schedule } : {}),
+  ...(cmLink || cmText ? { comment: { ...(cmLink ? { link: cmLink } : {}), ...(cmText ? { text: cmText } : {}) } } : {}),
   covers,
   platforms,
 };
@@ -139,9 +145,13 @@ const target = join(dir, 'publish.json');
 if (existsSync(target)) {
   const old = JSON.parse(readFileSync(target, 'utf8'));
   if ('publish' in old) out.publish = old.publish;
+  // 手动写的评论也保留，但要说出来：素材里删掉了链接的话，留着就会发出去
+  const keep = (to, from, tag) => { if (!('comment' in from) || 'comment' in to) return; to.comment = from.comment; notes.push(`${tag}：素材里没写评论，保留了 publish.json 里原来的 ${JSON.stringify(from.comment)}；不要的话从 publish.json 里删掉`); };
+  keep(out, old, '整期');
   for (const [k, p] of Object.entries(old.platforms || {})) if (out.platforms[k]) {
     if (p.skip) out.platforms[k].skip = p.skip;
     if ('publish' in p) out.platforms[k].publish = p.publish;
+    keep(out.platforms[k], p, k);
   }
 }
 writeFileSync(target, JSON.stringify(out, null, 2) + '\n');

@@ -7,6 +7,7 @@
 //   hub sync <id> [--only a,b]                  取链接、更新状态，写回发布记录
 //   hub mark <id> <平台> <状态> [备注] [--url 链接]   人工改状态
 //   hub submit <id> <instagram|threads|youtube|x|tiktok>   把已填好、停着没发的发帖页提交一次（先查重）
+//   hub comment <id> [--only youtube,tiktok]    视频已经公开、publish.json 写了评论链接、还没发过的，补发那一条评论（守护进程开着时会自己发）
 //   hub adopt <工程目录>                         登记一期已发过的（不上传）
 //   hub metrics [id]                            采集流量并发日报
 //   hub metrics-login <bilibili[@账号]>         打开指定 B站账号的流量浏览器
@@ -29,6 +30,8 @@ import { xExisting, xSubmit, ytRows, ytSubmit, zszCourses, douyinTopics, igExist
 import { ttRows, ttSubmit } from './tiktok-check.mjs';
 import { TT_BOX } from './tiktok-studio.mjs';
 import { ytDraft, ytSettled, ytTimed } from './youtube-studio.mjs';
+import { COMMENT_SITES, commentOf, videoKey } from './comment-plan.mjs';
+import { postComment } from './comments.mjs';
 import { holdPublishLock } from './publish-lock.mjs';
 import { timezone } from './timezone.mjs';
 import { toIso, hasOffset, instants, wallTime, wallText } from './when.mjs';
@@ -83,7 +86,68 @@ const LOGIN_PAGES = { wechat: 'https://mp.weixin.qq.com/', bilibili: 'https://me
 const BATCHES = () => { const b = config.batches || []; const rest = ALL_IDS.filter(id => !b.flat().includes(id)); return rest.length ? [...b, rest] : b; };
 
 function table(eid) {
-  return getTasks(eid).map(t => `${NAMES[t.platform] || t.platform}：${STATE_CN[t.state] || t.state}${t.detail ? `（${t.detail.slice(0, 80)}）` : ''}${t.url ? ` ${t.url}` : ''}`).join('\n');
+  return getTasks(eid).map(t => { const c = commentRecord(t); return `${NAMES[t.platform] || t.platform}：${STATE_CN[t.state] || t.state}${t.detail ? `（${t.detail.slice(0, 80)}）` : ''}${t.url ? ` ${t.url}` : ''}${c ? `\n  评论：${COMMENT_CN[c.state]}（${c.detail.slice(0, 160)}）` : ''}`; }).join('\n');
+}
+
+// ---------- 视频公开后，在自己视频下发一条带链接的评论（publish.json 写了 comment 才发） ----------
+// 每条视频每家只发一条，记在 meta 里，按视频编号记：posted 已发；clicked 点过发送但没看到；stopped 没点就停下了。
+// 和视频自己的发布状态分开：评论成不成，都不改 tasks
+const COMMENT_CN = { posted: '已发', clicked: '点过发送，没确认上', stopped: '没发' };
+const commentKey = (t) => { const v = t && t.url && COMMENT_SITES.includes(t.platform) ? videoKey(t.platform, t.url) : ''; return v && `comment:${t.platform}:${v}`; };
+function commentRecord(t) { const k = commentKey(t), v = k && getMeta(k); return v ? JSON.parse(v) : null; }
+
+// 发一家的评论，返回一句结果。again = 你运行了 hub comment：上次没点就停下的可以再试；点过的只回去看，不再点。
+// 这里不往外抛错：评论出问题不能影响视频的状态
+async function comment(ep, pj, id, { again = false } = {}) {
+  const t = getTask(ep.id, id), key = commentKey(t), old = commentRecord(t);
+  const save = (state, detail) => { setMeta(key, JSON.stringify({ state, detail, at: new Date().toISOString() })); log(ep.id, id, 'comment', `${COMMENT_CN[state]} ${detail}`); };
+  let r;
+  try {
+    const c = commentOf(pj, id);
+    if (!c) return '没写评论链接，不发评论';
+    if (saidNo(pj, id)) return 'publish.json 里还写着先不发布（publish:false），不发评论。视频已经公开、也想发评论的话，把它删掉再运行 hub comment';
+    if (!t || t.state !== 'published' || !key) return `视频还没确认公开（${t ? STATE_CN[t.state] || t.state : '没有记录'}），不发评论`;
+    if (old && (old.state === 'posted' || !again)) return `${COMMENT_CN[old.state]}（${old.detail}）`;
+    const p = pj.platforms[id];
+    r = await postComment(id, { url: t.url, title: id === 'tiktok' ? p.caption : p.title, ...c }, { clicked: old?.state === 'clicked', onClick: () => save('clicked', '点了发送，还没来得及确认') });
+  } catch (e) {
+    if (!key) return `没发评论：${e.message}`;
+    r = commentRecord(t)?.state === 'clicked' ? { state: 'clicked', detail: `点过发送，之后出错：${e.message}` } : { state: 'stopped', detail: e.message };
+  }
+  if (r.state === 'later') { log(ep.id, id, 'comment', r.detail); return r.detail; }   // 还没公开不算失败，不记，过后再来
+  save(r.state, r.detail);
+  await notify(`${r.state === 'posted' ? '💬' : '⚠️'} ${ep.name}\n${NAMES[id]} 评论：${COMMENT_CN[r.state]}（${r.detail}）${r.state === 'stopped' ? `\n视频本身不受影响。处理好后运行 hub comment ${ep.id} 再试` : ''}`).catch(() => {});
+  return `${COMMENT_CN[r.state]}（${r.detail}）`;
+}
+
+// hub comment <id>：守护进程没开时补发。没人更新过状态，所以先去作品列表取一次
+async function commentCommand() {
+  const ep = getEpisode(args[1]); if (!ep) throw refuse('没有这一期，先 hub status 看 id');
+  const pj = loadProject(ep.dir), only = opt('--only') && opt('--only').split(',');
+  const ids = COMMENT_SITES.filter(id => pj.platforms[id] && !pj.platforms[id].skip && !DISABLED.has(id) && (!only || only.includes(id)));
+  if (!ids.length) throw refuse('这一期没有 YouTube 或 TikTok，自动发评论只有这两家');
+  let todo; try { todo = ids.filter(id => commentOf(pj, id)); } catch (e) { throw refuse(e.message); }
+  if (!todo.length) { console.log('publish.json 里没写评论链接（comment.link），不发评论'); return; }
+  await drv.ensure();
+  const held = holdPublishLock(ep.id);
+  try {
+    const ask = todo.filter(id => !saidNo(pj, id) && commentRecord(getTask(ep.id, id))?.state !== 'posted');
+    if (ask.length) await sync(ep, ask, true).catch((e) => console.log(`状态没取到，按上次记的来：${e.message}`));
+    for (const id of todo) console.log(`${NAMES[id]} 评论：${await comment(ep, pj, id, { again: true })}`);
+  } finally { held.release(); }
+}
+
+// 还等着发评论的：写了链接、没说先不发布、还没试过。写错了也算，发的时候会记下原因
+const wantsComment = (ep, pj, id) => { if (!pj.platforms[id] || saidNo(pj, id) || commentRecord(getTask(ep.id, id))) return false; try { return !!commentOf(pj, id); } catch { return true; } };
+
+// 守护进程：已经公开、拿到链接的，发一次。停下过的不再试
+async function dueComments(ep, due) {
+  const open = getTasks(ep.id).filter(t => t.state === 'published' && commentKey(t) && !commentRecord(t) && !DISABLED.has(t.platform)).map(t => t.platform);
+  if (!open.length) return;
+  const pj = loadProject(ep.dir), ids = open.filter(id => wantsComment(ep, pj, id));
+  if (!ids.length || !due(`commentTry:${ep.id}`)) return;
+  let held; try { held = holdPublishLock(ep.id); } catch { return; }   // 这一期正在发：下一轮再来
+  try { await drv.ensure(); for (const id of ids) await comment(ep, pj, id); } finally { held.release(); }
 }
 
 async function runBatch(ep, pj, batch) {
@@ -134,7 +198,7 @@ async function after(ep, pj, id, res, { asked = false } = {}) {
     const onClick = () => { setMeta(clickedKey(ep, id), Date.now()); log(ep.id, id, 'click-publish', `tab ${res.tabId}`); };
     const r = id === 'x' ? await xSubmit(res.tabId, p.text, pj.schedule) : id === 'instagram' ? await igSubmit(res.tabId, p.caption, pj.schedule) : id === 'threads' ? await threadsSubmit(res.tabId, p.text, pj.schedule) : id === 'tiktok' ? await ttSubmit(res.tabId, p.caption, pj.schedule, onClick) : await ytSubmit(res.tabId, p.title, pj.schedule, onClick);
     log(ep.id, id, 'submit', JSON.stringify(r));
-    if (r.ok) { setTask(ep.id, id, r.state, r.detail || '', { url: r.url || undefined }); setMeta(clickedKey(ep, id), ''); }
+    if (r.ok) { setTask(ep.id, id, r.state, r.detail || '', { url: r.url || undefined }); setMeta(clickedKey(ep, id), ''); if (r.state === 'published') await comment(ep, pj, id); }
     else { setTask(ep.id, id, 'awaiting_user', r.reason); await notify(`⚠️ ${ep.name}\n${NAMES[id]} 没能自动提交：${r.reason}`); }
   } catch (e) { setTask(ep.id, id, 'awaiting_user', `自动步骤出错：${e.message}`); await notify(`⚠️ ${ep.name}\n${NAMES[id]} 自动步骤出错：${e.message}`); }
 }
@@ -306,7 +370,8 @@ async function run() {
     }));
   }
   await Promise.all(pending);
-  await notify(`📋 ${ep.name} 本轮结束\n${table(ep.id)}`);
+  const talk = COMMENT_SITES.filter(id => todo.includes(id) && wantsComment(ep, pj, id));
+  await notify(`📋 ${ep.name} 本轮结束\n${table(ep.id)}${talk.length ? `\n💬 ${talk.map(id => NAMES[id]).join('、')} 的评论等视频公开后再发：守护进程开着会自动发；没开的话，公开后运行 hub comment ${ep.id}` : ''}`);
   await board({ site: false });
   } finally { held.release(); }
   // 补跑开跑时没登录的平台：先放开发布锁，别的 hub run / submit 可以照常进来；
@@ -628,6 +693,7 @@ async function daemon() {
         const left = getTasks(ep.id).filter(t => canPublish(t.platform) && t.state === 'scheduled');
         if (!left.length && !getMeta(`done:${ep.id}`)) { setMeta(`done:${ep.id}`, 1); await notify(`🎉 ${ep.name}\n全部平台已发布\n${table(ep.id)}`); }
       }
+      await dueComments(ep, (k) => every(k, 30 * MIN)).catch((e) => console.error('发评论出错：' + e.message));
     }
     // 新发的一期头三天加密采样（每 6 小时一次），之后回到每天一次
     for (const ep of episodes()) {
@@ -680,6 +746,7 @@ let code = 0;
 try {
   if (cmd === 'run') await run();
   else if (cmd === 'submit') await submitOne();
+  else if (cmd === 'comment') await commentCommand();
   else if (cmd === 'sync') { const ep = getEpisode(args[1]); if (!ep) throw new Error('没有这一期，先 hub status 看 id'); await sync(ep, opt('--only') ? opt('--only').split(',') : null); }
   else if (cmd === 'doctor') await doctor();
   else if (cmd === 'board') { await drv.ensure(); const r = await boardSync(); console.log(JSON.stringify(r)); }
@@ -728,6 +795,6 @@ try {
     for (const e of list) { console.log(`\n【${e.id}】${e.name}  定时 ${e.schedule || '立即'}\n${table(e.id)}`); if (args.includes('--logs')) console.log(recentLogs(e.id).map(l => `  ${l.ts.slice(11, 19)} ${l.platform} ${l.action} ${l.result}`).join('\n')); }
   } else if (cmd === 'mark') { setTask(args[1], args[2], args[3], (args[4] && !args[4].startsWith('--') ? args[4] : '人工标记'), { url: opt('--url') || undefined }); setMeta(clickedKey({ id: args[1] }, args[2]), ''); log(args[1], args[2], 'mark', args[3]); console.log(table(args[1])); }
   else if (cmd === 'notify-test') await notify('发布中控已接通 ✅');
-  else console.log('用法：hub login [--only a,b] | doctor [--only a,b] [--quiet] | run <工程目录> [--only a,b] [--force] [--no-publish] | status [id] [--logs] | sync <id> | followers [--skip xhs] | metrics [id] [--skip xhs] | metrics-accounts [--skip a,b] | metrics-login <bilibili[@账号]> | mark <id> <平台> <状态> | submit <id> <instagram|threads|youtube|x|tiktok> | daemon');
+  else console.log('用法：hub login [--only a,b] | doctor [--only a,b] [--quiet] | run <工程目录> [--only a,b] [--force] [--no-publish] | status [id] [--logs] | sync <id> | followers [--skip xhs] | metrics [id] [--skip xhs] | metrics-accounts [--skip a,b] | metrics-login <bilibili[@账号]> | mark <id> <平台> <状态> | submit <id> <instagram|threads|youtube|x|tiktok> | comment <id> [--only youtube,tiktok] | daemon');
 } catch (e) { console.error('出错：' + e.message); if (!e.quiet) await notify(`❌ 发布中控出错：${e.message.slice(0, 300)}${helpTip()}`); code = 1; }
 await drv.close(); db.close(); process.exit(code);

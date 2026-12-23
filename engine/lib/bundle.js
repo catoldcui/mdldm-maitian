@@ -3,6 +3,7 @@
 // publish.json 里的文件路径都相对于这个目录。
 
 import { specs as extraSpecs } from './platforms/extra-specs.js';
+import { checkComment } from '../../src/comment-plan.mjs';
 
 export const PLATFORMS = {
   bilibili: { name: 'B 站', fields: { title: [1, 80], desc: [0, 2000] }, tags: { max: 10, each: 20 }, links: true },
@@ -49,6 +50,10 @@ export function validate(b, files = null) {
 
   // 写成 "no"、0 这类值中控会当成不发布，但多半是写错了，先说出来
   for (const [tag, o] of [['整期', b], ...Object.entries(b.platforms || {})]) if (o.publish !== undefined && typeof o.publish !== 'boolean') errors.push(`${(PLATFORMS[tag] || {}).name || tag}：publish 只能写 true 或 false`);
+
+  // 公开后自动发的那条评论：设了 skip 的平台也查，链接写给了国内平台就要说出来
+  const cm = checkComment(b, (id) => (PLATFORMS[id] || {}).name || id);
+  errors.push(...cm.errors); warnings.push(...cm.warnings);
 
   for (const [id, p] of Object.entries(b.platforms || {})) {
     const spec = PLATFORMS[id];

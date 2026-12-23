@@ -26,6 +26,12 @@ export async function click(tabId, expr) {
   if (mode === 'plugin') return bridge.evaluate(tabId, `(()=>{const e=${expr};if(!e)return false;e.click();return true})()`);
   return (await load()).cdp.click(tabId, expr);
 }
+// 往编辑框里打字（发评论用），和引擎填文案是同一个办法。找不到框返回 false；插件方式没做
+export async function typeInto(tabId, expr, text) {
+  if (mode === 'plugin') throw new Error('插件方式不支持自动发评论，请用专用 Chrome（driver: direct）');
+  if (!await evaluate(tabId, `(()=>{const e=${expr}; if(!e) return false; e.focus(); return true})()`)) return false;
+  await sleep(300); await (await load()).cdp.insertText(tabId, text); return true;
+}
 // 认领已开着的页面（hub submit 用）；插件方式不支持
 export async function adoptTabs(re) { if (mode === 'plugin') throw new Error('插件方式不支持认领页面，请用专用 Chrome（driver: direct）'); return (await load()).shim.adoptTargets(re); }
 export async function withTab(url, fn, { wait = 8000 } = {}) {

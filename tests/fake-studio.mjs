@@ -18,7 +18,49 @@ export async function runBatch(_p, ids, onState) {
   out.forEach(onState); return out;
 }
 let tab = '';
-export const withTab = async (url, fn) => fn(url.includes('youtube') ? 'yt-list' : 'tt-list');
+// 视频页（发评论用）和后台列表页分开；打开视频页要记一笔，测试好查「没打开过」
+const WATCH = /^https:\/\/(www\.youtube\.com\/watch\?v=|www\.tiktok\.com\/@\w+\/video\/)/;
+export const withTab = async (url, fn) => {
+  if (!WATCH.test(url)) return fn(url.includes('youtube') ? 'yt-list' : 'tt-list');
+  update(s => { s.calls.push(`watch ${url}`); s.watch = { ...s.watch, expanded: false, box: '', dialogs: s.watch?.fixedDialogs || [] }; });
+  if (load().watch.openError) throw new Error(load().watch.openError);
+  return fn(url.includes('youtube') ? 'yt-watch' : 'tt-watch');
+};
+// 默认是一条自己的、已公开、没有评论的视频；每个测试只改要改的那一处
+const watching = (s) => ({ vid: null, shown: null, mine: true, title: 'Tie a bowline in 20 seconds', status: 'OK', flags: {}, off: '', count: undefined, comments: [], boxes: 1, sends: 1, sendOff: false, dialogs: [], max: 1e9, after: 'show', ...s.watch });
+const setWatch = (o) => update(s => { s.watch = { ...s.watch, ...o }; });
+export async function typeInto(id, expr, text) {
+  if (!await evaluate(id, `!!(${expr})`)) return false;
+  const w = watching(load()); call(`type ${text}`); setWatch({ box: [...text].slice(0, w.max).join(''), ...w.typed }); return true;
+}
+function sendComment() {
+  update(s => {
+    s.clicks.push('评论'); const w = watching(s), link = (w.box.match(/https?:\S+/) || [])[0];
+    if (w.after === 'show') s.watch.comments = [{ me: true, text: w.box, link }, ...w.comments];
+    if (w.after === 'dialog') s.watch.dialogs = ['Something went wrong'];
+  });
+  if (load().watch.sendThrows) throw new Error('页面断开');
+}
+function watchDom(yt) {
+  const w = watching(load()), many = (n, o) => Array.from({ length: n }, () => el(o)), open = w.expanded && !w.off, total = w.count === undefined ? w.comments.length : w.count;
+  const handle = (c) => (c.me ? '/@me' : '/@other'), box = many(open ? w.boxes : 0, { innerText: w.box }), dialogs = w.dialogs.map(t => el({ innerText: t }));
+  const send = many(open ? w.sends : 0, { attrs: w.sendOff || !w.box ? { disabled: '' } : {}, click: sendComment }), expand = () => setWatch({ expanded: true }), vid = w.vid ?? (yt ? 'abc' : '7100');
+  const ytA = (c) => c.link ? [{ href: `https://www.youtube.com/redirect?event=comments&q=${encodeURIComponent(c.link)}` }] : [];
+  const lists = yt ? {
+    '#simplebox-placeholder': many(open || w.off ? 0 : 1, { click: expand }), '#contenteditable-root': box, '#submit-button button': send, 'ytd-message-renderer': w.off ? [el({ innerText: w.off })] : [], 'tp-yt-paper-dialog': dialogs,
+    'ytd-video-owner-renderer a[href]': [el({ attrs: { href: '/@me' } })],
+    'ytd-comment-thread-renderer': w.comments.map(c => el({ querySelector: (s) => s === '#content-text' ? el({ innerText: c.shown || c.text }) : s === 'a#author-text' ? el({ attrs: { href: handle(c) } }) : null, querySelectorAll: () => ytA(c) })),
+  } : {
+    '[data-e2e="comment-input"]': box, '[data-e2e="comment-post"]': send, '[data-e2e="comment-icon"]': many(w.off ? 0 : 1, { click: expand }), '[role=dialog]': dialogs, '[id*=captcha]': many(w.captcha ? 1 : 0),
+    '[data-e2e="comment-level-1"]': open ? w.comments.map(c => el({ innerText: c.text, parentElement: el({ querySelector: () => el({ attrs: { href: handle(c) } }) }) })) : [],
+  };
+  const item = { id: vid, desc: w.title, author: { uniqueId: 'me' }, stats: { commentCount: total }, takeDown: 0, privateItem: false, secret: false, forFriend: false, isReviewing: false, ...w.flags };
+  const one = { 'ytd-comments ytd-comments-header-renderer #count': el({ innerText: total === null ? 'Comments' : `${total} Comments` }), 'ytd-watch-flexy': el({ attrs: { 'video-id': w.shown ?? vid } }),
+    '#__UNIVERSAL_DATA_FOR_REHYDRATION__': { textContent: JSON.stringify({ __DEFAULT_SCOPE__: { 'webapp.app-context': { user: { uniqueId: w.mine ? 'me' : 'other' } }, 'webapp.video-detail': { statusCode: w.status === 'OK' ? 0 : 10204, itemInfo: { itemStruct: item } } } }) } };
+  const player = { playabilityStatus: { status: w.status }, videoDetails: { videoId: vid, title: w.title, isOwnerViewing: w.mine, isPrivate: false, ...w.flags }, microformat: { playerMicroformatRenderer: { isUnlisted: false, ...w.micro } } };
+  return { URL, window: { ytInitialPlayerResponse: player, scrollTo() {} }, location: { pathname: `/@me/video/${w.shown ?? vid}` }, document: { querySelector: (s) => one[s] || null,
+    querySelectorAll: (s) => { if (s === 'video') return []; const k = Object.keys(lists).find(x => s.includes(x)); if (!k) throw new Error(`假视频页不认识 ${s}`); return lists[k]; } } };
+}
 
 const el = (o = {}) => ({ innerText: '', attrs: {}, getClientRects: () => [1], getAttribute(k) { return this.attrs[k] ?? null; }, hasAttribute(k) { return k in this.attrs; }, closest: () => null, querySelector: () => null, querySelectorAll: () => [], ...o });
 const press = (label) => { update(s => { s.clicks.push(label); if (s.listAfterClick !== undefined) s.list = s.listAfterClick; if (s.modalAfterClick) for (const p of Object.values(s.pages)) p.modals = [s.modalAfterClick]; }); if (load().clickThrows) throw new Error('页面断开'); };
@@ -48,6 +90,7 @@ export async function evaluate(id, expr) {
     const to = expr.match(/\/videos\/(\w+)"/); if (to) tab = to[1];
     return 'https://studio.youtube.com/channel/test';
   }
+  if (/-watch$/.test(id)) { const v = vm.runInContext(expr, vm.createContext(watchDom(id === 'yt-watch'))); return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
   const p = s.pages[id]; if (!p) throw new Error('页面已关');
   const v = vm.runInContext(expr, vm.createContext(p.gone ? { document: { querySelector: () => null, querySelectorAll: () => [], body: { innerText: '' } }, Intl: dom(p).Intl } : dom(p)));
   return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
