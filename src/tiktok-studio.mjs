@@ -1,8 +1,8 @@
 // TikTok Studio 页面读法：作品列表和定时面板。引擎的 tiktok 适配器和中控的查重、数据采集共用；这里不碰浏览器。
 //
 // 选择器优先用 data-tt / data-e2e，和界面语言无关。来源与核对情况（2026-12-22）：
-//   真实页面核对过（英文界面，只读）：作品列表的行、标题链接、时间标签、数字列；主页的 Followers。
-//   只在 TikTok 公开的前端脚本里读到、没在真实页面见过：定时行、空列表、定时面板的新旧两版。
+//   真实页面核对过（英文界面）：作品列表的行、标题链接、时间标签、数字列；主页的 Followers；新版定时面板（2026-12-23）。
+//   只在 TikTok 公开的前端脚本里读到、没在真实页面见过：定时行、空列表、旧版定时面板。
 //   真实页面上的图标都没带 data-tt，所以定时行多半认不到闹钟图标，靠「时间在将来」来认。
 import { pickZone, checkWall, instants, wallTime, parseClock, parseDate, parseOffset } from './when.mjs';
 
@@ -57,7 +57,7 @@ export async function ttList(run, sleep, { tries = 20, gap = 2500 } = {}) {
 export const TT_SCHEDULE = `(()=>{const b=document.querySelector('.scheduled-picker'), pageZone=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
   if(!b) return {kind:'',date:'',clock:'',label:'',pageZone};
   const txt=(e)=>((e&&(e.value||e.innerText))||'').replace(/\\s+/g,' ').trim(), n=[...b.querySelectorAll('.schedule-picker')], v=[...b.querySelectorAll('input')].map(txt);
-  if(n.length>=2) return {kind:'new',date:txt(n[0]),clock:txt(n[1]),label:txt(b.querySelector('.timezone-select')),pageZone};
+  if(n.length>=2) return {kind:'new',date:txt(n[0]),clock:txt(n[1]),label:txt(b.querySelector('.timezone-select input'))||txt(b.querySelector('.timezone-select')),pageZone};
   return {kind:v.length>=2?'old':'',date:v.find(x=>/\\d{4}-\\d/.test(x))||'',clock:v.find(x=>/^\\d{1,2}:\\d{2}/.test(x))||'',label:'',pageZone};})()`;
 
 export const ttZone = (s, at, timezone, now) => pickZone({ label: s.label, pageZone: s.pageZone, fallback: timezone, at, now });
@@ -65,6 +65,19 @@ export function ttCheckSchedule(s, at, timezone, now) {
   const z = ttZone(s, at, timezone, now);
   return z.error ? { ok: false, msg: z.error } : { ...checkWall(s.date, s.clock, z.zone, at), zone: z.zone };
 }
+
+// ---------- 上传页：适配器填写和中控提交共用 ----------
+export const TT_BOX = `document.querySelector('[data-e2e=caption_container] [contenteditable=true]')`;
+export const TT_STATUS = `document.querySelector('[data-e2e=upload_status_container]')`;
+export const TT_DONE = `(()=>{const s=${TT_STATUS}; if(!s) return false; if(s.querySelector('.info-status.fail')) throw new Error('TikTok 显示上传失败'); return !!s.querySelector('.info-status.success')})()`;
+// 只数真正的弹窗：新功能提示气泡的 role 也是 dialog，不算
+export const TT_MODALS = `[...document.querySelectorAll('.TUXModal[role=dialog], .common-modal[role=dialog]')].filter(e=>e.getClientRects().length)`;
+export const TT_TITLE = `(e=>e.innerText.trim().split('\\n')[0].trim())`;
+// 提交按钮：data-e2e 和几个「点不了」的标记在真实页面上读过（2026-12-23）；三种语言的字来自 TikTok 公开语言包的 Post / post_schedule_button
+export const TT_BUTTONS = `[...document.querySelectorAll('[data-e2e=post_video_button]')].filter(e=>e.getClientRects().length)`;
+export const TT_POST_BTN = /^(Post|发布|發佈)$/, TT_SCHEDULE_BTN = /^(Schedule|预约发布|排程)$/;
+export const TT_FORM = `(()=>{const b=${TT_BOX}; return {caption:b?b.innerText:null, done:${TT_DONE}, picker:!!document.querySelector('.scheduled-picker'), modals:${TT_MODALS}.map(${TT_TITLE}),
+  buttons:${TT_BUTTONS}.map(e=>({text:e.innerText.trim(), off:!!e.disabled||['aria-disabled','data-disabled','data-loading'].some(a=>e.getAttribute(a)==='true')}))}})()`;
 
 // 内容披露：发布素材里怎么写 → 要勾哪几项
 export const TT_DISCLOSE = { your_brand: /自己|自有|your[\s_-]?brand/i, branded_content: /付费|合作|赞助|branded[\s_-]?content/i };

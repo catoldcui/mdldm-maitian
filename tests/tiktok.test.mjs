@@ -61,29 +61,43 @@ const { default: tiktok } = await import('../engine/lib/platforms/tiktok.js');
 
 // 假上传页：kind = new | new12 | old。点击按「横坐标 = 元素编号」命中，和真实鼠标点击走同一条路
 // modals = 选「定时」后弹出的窗口 [标题, 按钮…]；点了同意按钮之后，opens 决定定时面板出不出来。noTag = 联想列表里没有的话题
-function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = true, priv = false, shift = 0, reset = false, noTag = [] } = {}) {
-  const els = []; let active = null, picker = false, open = '', month = { y: 2026, m: 12 }, posted = 0, popup = false, shown = []; const pressed = [];
-  const el = (o = {}) => { const e = Object.defineProperties({ innerText: '', getClientRects: () => [1], scrollIntoView() {}, getBoundingClientRect: () => ({ x: els.indexOf(e), y: 0, width: 0, height: 0 }), focus() { active = e; }, click() { e.onclick && e.onclick(); }, querySelector: (s) => e.querySelectorAll(s)[0] || null, querySelectorAll: () => [] }, Object.getOwnPropertyDescriptors(o)); els.push(e); return e; };
-  const st = { date: { y: 2026, m: 12, d: 23 }, hh: 0, mm: 30, caption: '', disclosed: false, boxes: [false, false], files: null, tags: [] };
+// start = 面板打开时选中的日期；days = 能选到几天以后；tour = 新功能导览的遮罩还在，会吃掉真实鼠标的第一下；picking = 日期下拉已经开着、还翻到了别的月
+function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = true, priv = false, shift = 0, reset = false, noTag = [], start = { y: 2026, m: 12, d: 23 }, days: reach = 400, tour = false, picking = false, dateText = '' } = {}) {
+  const els = []; let active = null, picker = false, open = '', month = picking ? { y: 2027, m: 3 } : { ...start }, posted = 0, popup = false, shown = []; const pressed = [];
+  const el = (o = {}) => { const e = Object.defineProperties({ innerText: '', getAttribute: () => null, getClientRects: () => [1], scrollIntoView() {}, getBoundingClientRect: () => ({ x: els.indexOf(e), y: 0, width: 0, height: 0 }), focus() { active = e; }, click() { e.onclick && e.onclick(); }, dispatchEvent(v) { if (v.type === 'click') e.click(); }, querySelector: (s) => e.querySelectorAll(s)[0] || null, querySelectorAll: () => [] }, Object.getOwnPropertyDescriptors(o)); els.push(e); return e; };
+  const st = { date: { ...start }, hh: 0, mm: 30, caption: '', disclosed: false, boxes: [false, false], files: null, tags: [] };
   const M = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' '), p2 = (n) => String(n).padStart(2, '0');
   const hour = () => (st.hh + shift + 24) % 24, h12 = kind === 'new12';
   const clockText = () => h12 ? `${hour() % 12 || 12}:${p2(st.mm)} ${hour() >= 12 ? 'PM' : 'AM'}` : `${p2(hour())}:${p2(st.mm)}`;
   const box = el({ get innerText() { return st.caption; } }), file = el({ accept: '.mp4,.mov' });
   const radio = el({ disabled: priv, onclick() { picker = !modals.length; shown = modals.map(dialog); } }), post = el({ onclick() { posted++; } });
-  const dateNew = el({ onclick() { open = 'date'; } }), timeNew = el({ onclick() { open = 'time'; } });
+  // 新版的结构照 2026-12-23 真实页面记下的：两个下拉各开各的，点一下打开、再点一下收起；列表用 aria-controls 对应，重新打开时停在选中的那个月
+  const pops = { r1: picking }, combo = (id, onopen = () => {}) => el({ getAttribute: (a) => a === 'aria-expanded' ? String(!!pops[id]) : a === 'aria-controls' && pops[id] ? id : null, onclick() { pops[id] = !pops[id]; if (pops[id]) onopen(); } });
+  const dateNew = combo('r1', () => { month = { ...st.date }; }), timeNew = combo('r2');
   const wrap = (combo, text) => el({ get innerText() { return text(); }, querySelectorAll: () => [combo] });
-  const pDate = wrap(dateNew, () => `${M[st.date.m - 1]} ${st.date.d}, ${st.date.y}`), pTime = wrap(timeNew, clockText);
+  const pDate = wrap(dateNew, () => dateText || `${M[st.date.m - 1]} ${st.date.d}, ${st.date.y}`), pTime = wrap(timeNew, clockText);
   const dateOld = el({ get value() { return `${st.date.y}-${p2(st.date.m)}-${p2(st.date.d)}`; }, onclick() { open = 'date'; } }), timeOld = el({ get value() { return clockText(); }, onclick() { open = 'time'; } });
   const move = (n) => { const i = month.y * 12 + month.m - 1 + n; month = { y: Math.floor(i / 12), m: i % 12 + 1 }; };
   const prev = el({ onclick: () => move(-1) }), next = el({ onclick: () => move(1) });
   const days = Array.from({ length: 31 }, (_, i) => el({ innerText: String(i + 1), onclick() { st.date = { ...month, d: i + 1 }; } }));
-  const panel = el({ querySelectorAll: (s) => s === '.arrow' || s.includes('not([data-outside])') ? [prev, next] : s.includes('data-outside="false"') || s === '.days-wrapper .day.valid' ? days : [] });
-  const col = (vals, set) => { const o = vals.map((v, i) => el({ innerText: String(v), onclick: () => set(v, i) })); return el({ opts: o, querySelectorAll: () => o }); };
+  const panel = el({ querySelectorAll: (s) => s === '.arrow' ? [prev, next] : s === '.days-wrapper .day.valid' ? days : [] });
+  // 新版日历：本月的格子之外，前后还带着邻月的几天（data-outside=true）；过去的和超出天数的是灰的，点了没反应
+  const first = Date.UTC(2026, 11, 23), day = (y, m, d, outside) => {
+    const t = new Date(Date.UTC(y, m - 1, d)), off = t < first || t > first + reach * 86400e3;
+    return el({ innerText: String(t.getUTCDate()), disabled: off, getAttribute: (a) => ({ 'data-outside': String(outside), 'data-disabled': String(off) }[a] ?? null), onclick() { if (!off) st.date = { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() }; } });
+  };
+  const datePop = el({ querySelectorAll(s) {
+    if (s === '.DatePicker__nav') return [prev, next];
+    const n = new Date(Date.UTC(month.y, month.m, 0)).getUTCDate(), all = [day(month.y, month.m, 0, true), ...Array.from({ length: n }, (_, i) => day(month.y, month.m, i + 1, false)), day(month.y, month.m, n + 1, true), day(month.y, month.m, n + 2, true)];
+    return s === '.DatePicker__day' ? all : s === '.DatePicker__day[data-outside="false"]' ? all.slice(1, -2) : [];
+  } });
+  const timePop = el({ querySelectorAll: (s) => s === '[role=listbox]' ? (h12 ? [hours, mins, mer] : [hours, mins]) : [] });
+  const col = (vals, set) => { const o = vals.map((v, i) => el({ innerText: String(v), onclick() { set(v, i); if (reset) st.date = { ...start }; } })); return el({ opts: o, querySelectorAll: () => o }); };
   const range = (n, step = 1, from = 0) => Array.from({ length: n }, (_, i) => p2(i * step + from));
   const hours = h12 ? col(range(12, 1, 1), (v) => { st.hh = +v % 12 + (st.hh >= 12 ? 12 : 0); }) : col(range(24), (v) => { st.hh = +v; }), mins = col(range(12, 5), (v) => { st.mm = +v; }), mer = col(['AM', 'PM'], (_, i) => { st.hh = st.hh % 12 + i * 12; });
   const sw = el({ onclick() { st.disclosed = !st.disclosed; } }), checks = [0, 1].map(i => el({ get checked() { return st.boxes[i]; }, onclick() { st.boxes[i] = !st.boxes[i]; } }));
   const disc = el({ querySelectorAll: (s) => s.includes('.switch') ? [sw] : st.disclosed ? checks : [] });
-  const sched = el({ querySelectorAll: (s) => kind.startsWith('new') ? { '.schedule-picker': [pDate, pTime], '.timezone-select': label ? [el({ innerText: label })] : [] }[s] || [] : s === 'input' ? [timeOld, dateOld] : [] });
+  const sched = el({ querySelectorAll: (s) => kind.startsWith('new') ? { '.schedule-picker': [pDate, pTime], '.timezone-select': [el()], '.timezone-select input': label ? [el({ value: label })] : [] }[s] || [] : s === 'input' ? [timeOld, dateOld] : [] });
   // 弹窗结构照 2026-12-23 真实页面记下的：第一行是标题，底下两个 <button>。点哪个都会关掉，点了什么记在 pressed 里
   const dialog = ([title, ...buttons]) => { const b = buttons.map(t => el({ innerText: t, onclick() { pressed.push(t); shown = []; picker = opens && !/Cancel|取消/.test(t); } })); return el({ innerText: `${title}\nWhen you schedule a video…\n${buttons.join('\n')}`, querySelectorAll: () => b }); };
   const tip = el({ innerText: 'New editing features added\nGot it' });
@@ -94,21 +108,23 @@ function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = tr
     if (s === '[role=option] .hash-tag-topic') return typing() ? [`${typing()}s`, typing()].filter(t => !noTag.includes(t)).map(option) : [];
     if (s === '.scheduled-picker .schedule-picker [role=combobox]') return [dateNew, timeNew];
     if (s === '.scheduled-picker input') return [timeOld, dateOld];
-    if (s === '.schedule-picker-panel' || s === '.calendar-wrapper') return open === 'date' ? [panel] : [];
-    if (s === '[role=listbox]') return open === 'time' ? (h12 ? [hours, mins, mer] : [hours, mins]) : [];
+    if (s === '.calendar-wrapper') return open === 'date' ? [panel] : [];
     if (s.includes('timepicker-left')) return open === 'time' ? hours.opts : [];
     if (s.includes('timepicker-right')) return open === 'time' ? mins.opts : [];
     if (s.endsWith('[role=dialog]')) return s.split(', ').includes('[role=dialog]') ? [tip, ...shown] : shown;   // 只写 [role=dialog] 会连新功能提示气泡一起数进来
     throw new Error(`假页面不认识 ${s}`);
   };
-  const one = (s) => s.startsWith('input[type=file]') ? file : s.includes('caption_container') ? (st.files ? box : null) : s.includes('postSchedule') ? radio : s === '.scheduled-picker' ? (picker ? sched : null) : s.includes('disclose_content') ? disc : s.includes('upload_status') ? null : null;
-  const ctx = vm.createContext({ Number, NaN, Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: zone }) }) }, document: { querySelector: one, querySelectorAll: all } });
-  let all_ = false;
+  const one = (s) => s.startsWith('input[type=file]') ? file : s.includes('caption_container') ? (st.files ? box : null) : s.includes('postSchedule') ? radio : s === '.scheduled-picker' ? (picker ? sched : null) : s.includes('disclose_content') ? disc : s === '.react-joyride__overlay' ? (tour ? el({ onclick() { tour = false; } }) : null) : null;
+  const byId = (id) => pops[id] ? { r1: datePop, r2: timePop }[id] : null;
+  const ctx = vm.createContext({ Number, NaN, window: {}, MouseEvent: class { constructor(type) { this.type = type; } }, Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: zone }) }) }, document: { querySelector: one, querySelectorAll: all, getElementById: byId } });
+  let all_ = false, typedAt = -1e9, before = '';
   return { ctx, st, post, pressed, get posted() { return posted; },
     upload(f) { st.files = f; st.caption = 'final_export_v3'; },
-    type(t) { st.caption = all_ ? t : st.caption + t; all_ = false; popup = /[#@]\S*$/.test(st.caption); },
+    // 两段打得太紧，编辑器会丢掉前一段（真实页面上见过）
+    type(t) { const old = Date.now() - typedAt < 200 ? before : st.caption; typedAt = Date.now(); before = old; st.caption = all_ ? t : old + t; all_ = false; popup = /[#@]\S*$/.test(st.caption); },
     key(k, c) { if (c && c.includes('selectAll')) all_ = true; else if (k === 'Backspace') { st.caption = all_ ? '' : st.caption.slice(0, -1); all_ = false; } else if (k === 'Enter') st.caption += popup ? 'WRONG_SUGGESTION' : '\n'; },
-    hit(i) { els[i].click(); if (reset) st.date = { y: 2026, m: 12, d: 23 }; } };
+    get open() { return Object.keys(pops).filter(k => pops[k]); },
+    hit(i) { if (tour) { tour = false; return; } els[i].click(); } };
 }
 async function fill(p, schedule, { timezone = LA } = {}) {
   const out = { log: [], note: [], fail: [] };
@@ -142,6 +158,27 @@ test('页面显示差 16 小时、日期被重置：都报错', async () => {
   assert.match(ttCheckSchedule(s, Date.parse('2026-12-26T02:00:00Z'), LA, NOW).msg, /差 16 小时/);
 });
 
+test('新版定时：导览遮罩盖着页面、下拉本来就开着、选中的不是本月，都能选对，选完收起', async () => {
+  for (const [name, o, iso, date] of [
+    ['有遮罩', { tour: true }, '2026-12-29T18:00:00-08:00', { y: 2026, m: 12, d: 29 }],
+    ['选中的是下个月，要往回翻', { start: { y: 2027, m: 1, d: 3 } }, '2026-12-29T18:00:00-08:00', { y: 2026, m: 12, d: 29 }],
+    ['选中的是下个月，同月另一天', { start: { y: 2027, m: 1, d: 3 } }, '2027-01-08T18:00:00-08:00', { y: 2027, m: 1, d: 8 }],
+  ]) {
+    page = fakePage(o); const r = await fill({ caption: 'Hi' }, iso);
+    assert.deepEqual(r.fail, [], name); assert.deepEqual([page.st.date, page.st.hh, page.st.mm], [date, 18, 0], name); assert.deepEqual(page.open, [], name);
+  }
+  page = fakePage({ picking: true }); const r = await fill({ caption: 'Hi' }, '2027-01-02T09:05:00-08:00');
+  assert.deepEqual(r.fail, []); assert.deepEqual([page.st.date, page.st.hh, page.st.mm], [{ y: 2027, m: 1, d: 2 }, 9, 5]);
+});
+
+test('新版定时：超出能选的天数、日期读不懂，停下写明，不乱选', async () => {
+  page = fakePage({ days: 30 }); let r = await fill({ caption: 'Hi' }, '2027-01-25T09:05:00-08:00');
+  assert.equal(r.fail.length, 1); assert.match(r.fail[0], /^日历里选不到 2027-1-25/); assert.deepEqual(page.st.date, { y: 2026, m: 12, d: 23 }); assert.deepEqual(page.open, []);
+  page = fakePage({ days: 30 }); r = await fill({ caption: 'Hi' }, '2027-01-22T09:05:00-08:00'); assert.deepEqual(r.fail, []);
+  page = fakePage({ dateText: '12/23/2026' }); r = await fill({ caption: 'Hi' }, '2026-12-29T18:00:00-08:00');
+  assert.match(r.fail.join(), /认不出页面上的日期「12\/23\/2026」/); assert.deepEqual(page.st.date, { y: 2026, m: 12, d: 23 });
+});
+
 const ASK = 'Allow your video to be saved for scheduled posting?', AT = '2026-12-25T18:00:00-08:00';
 for (const [title, no, yes] of [[ASK, 'Cancel', 'Allow'], ['允许平台保存你的视频供预约发布之用？', '取消', '允许'], ['允許儲存您的影片供排程之用？', '取消', '允許']]) test(`第一次用定时的说明「${title}」：点一次同意，接着填好定时`, async () => {
   page = fakePage({ modals: [[title, no, yes]] }); const r = await fill({ caption: CAP }, AT); await tiktok.afterUpload(r.ctx);
@@ -171,6 +208,11 @@ for (const [name, modals] of [
 test('话题：只选完全同名的联想项；列表里没有的留成普通文字并写明', async () => {
   page = fakePage(); let r = await fill({ caption: CAP }, null);
   assert.deepEqual(page.st.tags, ['#knots', '#howto']); assert.equal(page.st.caption, `${CAP} `); assert.ok(!r.note.some(n => /普通文字/.test(n)));
+  const many = 'Try #knots, then #howto today.\n#knots #sailing #upload';
+  page = fakePage({ tour: true }); r = await fill({ caption: many }, null);
+  assert.deepEqual(page.st.tags, ['#knots', '#howto', '#knots', '#sailing', '#upload']); assert.equal(page.st.caption, `${many} `, '标点前不多空格，相邻话题之间的空格还在');
+  page = fakePage({ noTag: ['#test'] }); r = await fill({ caption: '#test #upload' }, null);
+  assert.equal(page.st.caption, '#test #upload ', '没选上的话题不能被后一个换掉'); assert.deepEqual(page.st.tags, ['#upload']);
   page = fakePage({ noTag: ['#knots'] }); r = await fill({ caption: 'Try #knots, then #howto today\n#knots\nBye' }, null);
   assert.deepEqual(r.fail, []); assert.deepEqual(page.st.tags, ['#howto']); assert.equal(page.st.caption, 'Try #knots, then #howto today\n#knots \nBye');
   assert.match(r.note.join(), /没选到这些话题.*#knots #knots/);
@@ -193,6 +235,7 @@ test('内容披露：写了才动，勾对应的那一项', async () => {
     page = fakePage(); const r = await fill({ caption: 'Hi', disclosure: d }, null);
     assert.deepEqual(r.fail, []); assert.deepEqual(page.st.boxes, want);
   }
+  page = fakePage({ tour: true }); assert.deepEqual((await fill({ caption: 'Hi', disclosure: ['your_brand'] }, null)).fail, []); assert.deepEqual(page.st.boxes, [true, false]);
   page = fakePage(); await fill({ caption: 'Hi' }, null); assert.equal(page.st.disclosed, false);
   assert.deepEqual(['自己的品牌', 'Your brand', '付费合作', 'branded content', '无', ''].map(ttDisclosure), [['your_brand'], ['your_brand'], ['branded_content'], ['branded_content'], [], []]);
 });

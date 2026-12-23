@@ -1,13 +1,12 @@
-import { evaluate, setFiles, sleep, waitFor, insertText, pressKey, click, send } from '../cdp.js';
-import { wallTime } from '../../../src/when.mjs';
-import { TT_SCHEDULE, ttZone, ttCheckSchedule, ttList, ttSame } from '../../../src/tiktok-studio.mjs';
+import { evaluate, setFiles, sleep, waitFor, insertText, pressKey, click, fire, send } from '../cdp.js';
+import { wallTime, parseDate } from '../../../src/when.mjs';
+import { TT_SCHEDULE, TT_BOX, TT_STATUS, TT_DONE, TT_MODALS, TT_TITLE, ttZone, ttCheckSchedule, ttList, ttSame } from '../../../src/tiktok-studio.mjs';
 
-// TikTok Studio 网页上传：选视频 → 文案 →（定时）→（内容披露）→ 停下，由你点 Post / Schedule。这里没有任何自动点发布的代码。
+// TikTok Studio 网页上传：选视频 → 文案 →（定时）→（内容披露）→ 停下。点 Post / Schedule 是中控的事（src/tiktok-check.mjs 的 ttSubmit），这里没有点发布的代码。
 // data-e2e 和 class 来自 TikTok 公开的前端脚本（2026-12-22）。
-// 真实页面核对过（2026-12-23，英文界面）：上传框、文案框、上传完成状态、定时单选、第一次用定时的说明弹窗。
-// 还没核对：替你点 Allow、定时面板里的日期和时间、话题联想列表、内容披露打开后的两个选项。
-const BOX = `document.querySelector('[data-e2e=caption_container] [contenteditable=true]')`;
-const STATUS = `document.querySelector('[data-e2e=upload_status_container]')`;
+// 真实页面核对过（2026-12-23，英文界面）：上传框、文案框、话题联想列表、上传完成状态、定时单选、第一次用定时的说明弹窗和 Allow、新版定时面板的日期、时间、时区。
+// 还没核对：旧版定时面板、12 小时制的时间列表、内容披露打开后的两个选项。
+const BOX = TT_BOX, STATUS = TT_STATUS;
 const RADIO = `document.querySelector('[data-e2e=schedule_container] input[name=postSchedule][value=schedule]')`;
 const PANEL = `!!document.querySelector('.scheduled-picker')`;
 // 第一次用定时，TikTok 会问能不能先把视频存到它那边。用户定了由代码同意，只认这一个弹窗：标题整句 → 同意按钮的字。
@@ -17,9 +16,7 @@ const CONSENT = {
   '允许平台保存你的视频供预约发布之用？': '允许',
   '允許儲存您的影片供排程之用？': '允許',
 };
-// 只数真正的弹窗：新功能提示气泡的 role 也是 dialog，不算
-const MODALS = `[...document.querySelectorAll('.TUXModal[role=dialog], .common-modal[role=dialog]')].filter(e=>e.getClientRects().length)`;
-const TITLE = `(e=>e.innerText.trim().split('\\n')[0].trim())`;
+const MODALS = TT_MODALS, TITLE = TT_TITLE;
 // 可见弹窗只有一个、标题整句相等、同意按钮只有一个，三条都满足才给出按钮
 const ALLOW = `(()=>{const d=${MODALS}, want=d.length===1&&${JSON.stringify(CONSENT)}[${TITLE}(d[0])], b=want?[...d[0].querySelectorAll('button, [role=button]')].filter(e=>e.getClientRects().length&&e.innerText.trim()===want):[]; return b.length===1?b[0]:null})()`;
 const flat = (s) => String(s || '').replace(/[\s\u200b\ufeff]+/g, '');
@@ -34,7 +31,7 @@ async function key(T, k, code, extra = {}) {
 // 只点完全同名的那一项；选中后编辑器自己补一个空格，用它判断真的选上了
 async function pickTag(T, tag) {
   const opt = `[...document.querySelectorAll('[role=option] .hash-tag-topic')].find(e=>e.getClientRects().length&&e.innerText.trim()===${JSON.stringify(tag)})`;
-  if (!await waitFor(T, `!!${opt}`, 4000, 300) || !await click(T, opt)) return false;
+  if (!await waitFor(T, `!!${opt}`, 4000, 300) || !await fire(T, opt)) return false;
   return !!await waitFor(T, `${BOX}.innerText.replace(/[\\u200b\\ufeff\\n]+/g,'').replace(/\\u00a0/g,' ').endsWith(${JSON.stringify(`${tag} `)})`, 2000, 200);
 }
 // 打一行字，返回没选上的话题
@@ -43,7 +40,8 @@ async function typeLine(T, line) {
   for (const [i, part] of line.split(/((?<!\S)#[\p{L}\p{N}_]+)/u).entries()) {
     const s = picked ? part.replace(/^ /, '') : part;
     if (!s) continue;
-    await insertText(T, s);
+    if (picked && i % 2 === 0 && s === part) { await key(T, 'Backspace', 8); await sleep(300); }   // 话题后面紧跟标点：删掉编辑器补的那个空格
+    await insertText(T, s); await sleep(300);   // 编辑器记下这一段要一点时间；紧接着打下一段，选话题时会把前一个词一起换掉（真实页面上见过）
     picked = i % 2 === 1 && await pickTag(T, s);
     if (i % 2 && !picked) plain.push(s);
   }
@@ -79,37 +77,57 @@ async function captionOk(ctx) {
   return false;
 }
 
-// 点日历：从现在选中的月份翻到目标月份，再点那一天。选错了由后面的回读发现
+// 新版定时面板是两个下拉：0 日期、1 时间，各自的列表用 aria-controls 认（两个可以同时开着）。
+// 用页面里的点击，不用真实鼠标：TikTok 的新功能导览有一层盖住整页的遮罩，会吃掉鼠标的第一下（2026-12-23 第一次试填，日期就没选上）。
+// 点不了的格子（超出 TikTok 允许的天数、已经过去的时间）不点，返回 false
+const tap = (T, expr) => evaluate(T, `(()=>{const e=${expr}; if(!e||e.disabled||e.getAttribute('data-disabled')==='true') return false; e.click(); return true})()`);
+const combo = (i) => `document.querySelectorAll('.scheduled-picker .schedule-picker [role=combobox]')[${i}]`;
+const pop = (i) => `(c=>c&&c.getAttribute('aria-expanded')==='true'?document.getElementById(c.getAttribute('aria-controls')):null)(${combo(i)})`;
+async function closePop(T, i) { if (await evaluate(T, `!!${pop(i)}`)) { await tap(T, combo(i)); await waitFor(T, `!${pop(i)}`, 3000, 200); } }
+// 已经开着的先收起来：重新打开，日历才会停在现在选中的那个月
+async function openPop(T, i) {
+  for (let n = 0; n < 2; n++) {
+    await closePop(T, i);
+    if (await tap(T, combo(i)) && await waitFor(T, `!!${pop(i)}`, 4000, 200)) { await sleep(400); return true; }
+  }
+  return false;
+}
+
+// 从现在选中的月份翻到目标月份，再点那一天。选错了由后面的回读发现
 async function pickDate(T, kind, from, w) {
-  const open = kind === 'new' ? `document.querySelectorAll('.scheduled-picker .schedule-picker [role=combobox]')[0]` : `[...document.querySelectorAll('.scheduled-picker input')].find(i=>/\\d{4}-\\d/.test(i.value))`;
-  const panel = `[...document.querySelectorAll('${kind === 'new' ? '.schedule-picker-panel' : '.calendar-wrapper'}')].filter(e=>e.getClientRects().length).at(-1)`;
-  if (!await click(T, open) || !await waitFor(T, `!!${panel}`, 5000)) return false;
-  await sleep(400);
   const months = (w.y - from.y) * 12 + w.m - from.m;
-  const arrows = kind === 'new' ? `[...${panel}.querySelectorAll('button:not([data-outside])')]` : `[...${panel}.querySelectorAll('.arrow')]`;
-  for (let i = 0; i < Math.abs(months); i++) { if (!await click(T, `${arrows}.at(${months > 0 ? -1 : 0})`)) return false; await sleep(500); }
-  const days = kind === 'new' ? `button[data-outside="false"]` : `.days-wrapper .day.valid`;
-  const hit = await click(T, `[...${panel}.querySelectorAll('${days}')].find(e=>e.innerText.trim()==='${w.d}')`);
+  if (kind === 'new') {
+    if (!await openPop(T, 0)) return false;
+    let ok = true;
+    for (let i = 0; ok && i < Math.abs(months); i++) { ok = await tap(T, `${pop(0)}.querySelectorAll('.DatePicker__nav')[${months > 0 ? 1 : 0}]`); await sleep(500); }
+    ok = ok && await tap(T, `[...${pop(0)}.querySelectorAll('.DatePicker__day[data-outside="false"]')].find(e=>e.innerText.trim()==='${w.d}')`);
+    await sleep(500); await closePop(T, 0);
+    return ok;
+  }
+  const panel = `[...document.querySelectorAll('.calendar-wrapper')].filter(e=>e.getClientRects().length).at(-1)`;
+  if (!await click(T, `[...document.querySelectorAll('.scheduled-picker input')].find(i=>/\\d{4}-\\d/.test(i.value))`) || !await waitFor(T, `!!${panel}`, 5000)) return false;
+  await sleep(400);
+  for (let i = 0; i < Math.abs(months); i++) { if (!await click(T, `[...${panel}.querySelectorAll('.arrow')].at(${months > 0 ? -1 : 0})`)) return false; await sleep(500); }
+  const hit = await click(T, `[...${panel}.querySelectorAll('.days-wrapper .day.valid')].find(e=>e.innerText.trim()==='${w.d}')`);
   await sleep(500);
   return hit;
 }
 async function pickTime(T, kind, w) {
-  const open = kind === 'new' ? `document.querySelectorAll('.scheduled-picker .schedule-picker [role=combobox]')[1]` : `[...document.querySelectorAll('.scheduled-picker input')].find(i=>/^\\d{1,2}:\\d{2}/.test(i.value))`;
-  if (!await click(T, open)) return false;
-  await sleep(700);
   if (kind === 'old') {
     const cell = (side, n) => `[...document.querySelectorAll('.tiktok-timepicker-time-picker-container .tiktok-timepicker-${side}')].find(e=>Number(e.innerText)===${n})`;
+    if (!await click(T, `[...document.querySelectorAll('.scheduled-picker input')].find(i=>/^\\d{1,2}:\\d{2}/.test(i.value))`)) return false;
+    await sleep(700);
     const ok = await click(T, cell('left', w.hh)); await sleep(400);
     return ok && await click(T, cell('right', w.mm));
   }
-  // 新版：时、分两列；12 小时制的界面多一列上午 / 下午（第一项是上午）
-  const lists = `[...document.querySelectorAll('[role=listbox]')].filter(e=>e.getClientRects().length).slice(-3).filter(e=>e.querySelector('[role=option]'))`;
-  const n = await evaluate(T, `${lists}.length`), h12 = n === 3;
-  if (n < 2) return false;
+  if (!await openPop(T, 1)) return false;
+  // 时、分两列；12 小时制的界面多一列上午 / 下午（第一项是上午，这一版没在真实页面见过）
+  const lists = `${pop(1)}.querySelectorAll('[role=listbox]')`, n = await evaluate(T, `${lists}.length`), h12 = n === 3;
   const opt = (i, v) => `[...${lists}[${i}].querySelectorAll('[role=option]')].find(e=>Number((e.innerText.match(/\\d+/)||[NaN])[0])===${v})`;
-  let ok = await click(T, opt(0, h12 ? w.hh % 12 || 12 : w.hh)); await sleep(300);
-  ok = await click(T, opt(1, w.mm)) && ok; await sleep(300);
-  if (h12) ok = await click(T, `${lists}[2].querySelectorAll('[role=option]')[${w.hh >= 12 ? 1 : 0}]`) && ok;
+  let ok = n >= 2 && await tap(T, opt(0, h12 ? w.hh % 12 || 12 : w.hh)); await sleep(300);
+  ok = ok && await tap(T, opt(1, w.mm)); await sleep(300);
+  if (h12) ok = ok && await tap(T, `${lists}[2].querySelectorAll('[role=option]')[${w.hh >= 12 ? 1 : 0}]`);
+  await sleep(300); await closePop(T, 1);
   return ok;
 }
 
@@ -137,8 +155,9 @@ async function schedule(ctx) {
   if (z.zone !== ctx.timezone) ctx.note(`TikTok 页面按 ${z.zone} 显示时间，已按它换算（config.timezone 是 ${ctx.timezone}）`);
   const w = wallTime(at, z.zone), cur = ttCheckSchedule(s, at, ctx.timezone);
   if (!cur.ok) {
-    const m = s.date.match(/^(\d{4})-(\d{1,2})/), from = m ? { y: +m[1], m: +m[2] } : wallTime(Date.now(), z.zone);
-    if (!await pickDate(T, s.kind, from, w)) { ctx.fail(`日历里选不到 ${w.y}-${w.m}-${w.d}（TikTok 一般只能定 10 天以内），${manual}`); return; }
+    const from = parseDate(s.date);
+    if (!from) { ctx.fail(`认不出页面上的日期「${s.date}」，${manual}`); return; }
+    if (!await pickDate(T, s.kind, from, w)) { ctx.fail(`日历里选不到 ${w.y}-${w.m}-${w.d}（TikTok 有的账号只能定 10 天以内，有的 30 天），${manual}`); return; }
     if (!await pickTime(T, s.kind, w)) { ctx.fail(`时间列表里选不到 ${w.hh}:${String(w.mm).padStart(2, '0')}（只能选 5 分钟的整数倍），${manual}`); return; }
     await sleep(600);
   }
@@ -153,8 +172,9 @@ async function scheduleOk(ctx, quiet = false) {
 
 async function disclose(ctx) {
   const T = ctx.tabId, want = ctx.p.disclosure || [];
-  if (!want.length) { ctx.note('没有设置「内容披露」（推广自己的品牌 / 付费合作）：这条如果在推广产品，请自己在页面上打开'); return; }
+  if (!want.length) { ctx.note('没有设置「内容披露」（推广自己的品牌 / 付费合作）：这条如果在推广产品，要在 publish.json 里写 disclosure'); return; }
   const C = `document.querySelector('[data-e2e=disclose_content_container]')`, SW = `(${C}&&${C}.querySelector('.switch, [role=switch]'))`;
+  await evaluate(T, `(()=>{const o=document.querySelector('.react-joyride__overlay'); if(o) o.click(); return 1})()`); await sleep(300);   // 这一步要用真实鼠标：导览的遮罩还在就先点一下关掉
   if (!await evaluate(T, `!!${SW}`)) { await click(T, `document.querySelector('[data-e2e=advanced_settings_container]')`); await sleep(800); }
   const boxes = `[...${C}.querySelectorAll('input[type=checkbox]:not([role=switch])')].slice(-2)`;
   const hand = '请在页面上自己打开「内容披露」';
@@ -183,10 +203,10 @@ export default {
     ctx.note('封面用 TikTok 自动截的画面；要换请在页面上点 Edit cover');
     if (ctx.scheduleAt) await schedule(ctx);
     await disclose(ctx);
-    ctx.note('可见范围保持页面默认，点发布前请看一眼');
+    ctx.note('可见范围保持页面默认');
   },
 
-  uploadDone: `(()=>{const s=${STATUS}; if(!s) return false; if(s.querySelector('.info-status.fail')) throw new Error('TikTok 显示上传失败'); return !!s.querySelector('.info-status.success')})()`,
+  uploadDone: TT_DONE,
   progress: `(()=>{const m=((${STATUS}||{}).innerText||'').match(/(\\d+(?:\\.\\d+)?)\\s*%/);return m?'上传中 '+Math.round(m[1])+'%':''})()`,
   // 传完再核对一遍：上传过程中页面可能重置过表单
   async afterUpload(ctx) {
