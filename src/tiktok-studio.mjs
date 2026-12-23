@@ -1,0 +1,70 @@
+// TikTok Studio 页面读法：作品列表和定时面板。引擎的 tiktok 适配器和中控的查重、数据采集共用；这里不碰浏览器。
+//
+// 选择器优先用 data-tt / data-e2e，和界面语言无关。来源与核对情况（2026-12-22）：
+//   真实页面核对过（英文界面，只读）：作品列表的行、标题链接、时间标签、数字列；主页的 Followers。
+//   只在 TikTok 公开的前端脚本里读到、没在真实页面见过：定时行的闹钟图标、空列表、定时面板的新旧两版。
+import { pickZone, checkWall, instants, wallTime, parseClock, parseDate, parseOffset } from './when.mjs';
+
+const TT = (s) => `[data-tt="components_${s}"]`;
+// null = 还没读到。只看得到第一屏的作品（列表是滚动加载的）
+export const TT_LIST = `(()=>{
+  const txt=(e)=>((e&&e.innerText)||'').replace(/\\s+/g,' ').trim();
+  const rows=[...document.querySelectorAll('${TT('RowLayout_FlexRow')}')].filter(r=>r.querySelector('[data-tt^="components_PostInfoCell_"]'));
+  if(!rows.length) return document.querySelector('[data-tt^="components_NoVideos_"]')?{rows:[],zone:''}:null;
+  return {zone:Intl.DateTimeFormat().resolvedOptions().timeZone||'', rows:rows.map(r=>{const a=r.querySelector('${TT('PostInfoCell_a')}'), n=[...r.querySelectorAll('${TT('ItemRow_TUXText')}')].map(txt);
+    return {caption:txt(a), url:a?a.href:'', label:[...r.querySelectorAll('${TT('PublishStageLabel_TUXText')}')].map(txt).filter(Boolean).pop()||'',
+      alarm:!!r.querySelector('${TT('PublishStageLabel_IconAlarm')}'), privacy:txt(r.querySelector('${TT('PrivacyCell_TUXButton')}')), views:n[0]||'', likes:n[1]||'', comments:n[2]||''}})};
+})()`;
+
+// 列表里的时间标签：「Dec 25, 6:00 PM」「12月25日 18:00」，今年的不写年份；定时的可能带 GMT 偏移。读不出返回 null
+export function ttTime(label, zone, now = Date.now()) {
+  const c = parseClock(label); if (!c) return null;
+  let d = parseDate(label);
+  if (!d) {
+    const y = wallTime(now, zone).y, zh = label.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/), en = label.match(/\b([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2})\b/);
+    d = zh ? { y, m: +zh[1], d: +zh[2] } : en ? parseDate(`${en[1]} ${en[2]}, ${y}`) : null;
+  }
+  if (!d) return null;
+  const off = parseOffset(label);
+  return off === null ? instants({ ...d, ...c }, zone)[0] ?? null : Date.UTC(d.y, d.m - 1, d.d, c.hh, c.mm) - off * 60000;
+}
+
+// 文案对得上的作品。列表里显示的是整段文案；只比前 80 个字，空白和零宽字符不算
+const norm = (s) => String(s || '').replace(/[\s\u200b\ufeff]+/g, '').slice(0, 80);
+export function ttSame(list, caption, now = Date.now()) {
+  if (!list) return null;
+  return list.rows.filter(r => norm(r.caption) && norm(r.caption) === norm(caption)).map(r => {
+    const at = ttTime(r.label, list.zone, now);
+    // 有时间且在将来、或带闹钟图标的是定时；有过去时间的是已发布；没有时间的是「审核中」「处理中」这类提示
+    const state = r.alarm || (at && at > now) ? '已安排' : at ? '已发布' : '处理中';
+    return { ...r, at, state, url: r.url.replace(/\?.*$/, '') };
+  });
+}
+
+// 打开着的作品列表页 → 列表；一直没读到返回 null。「没有作品」连续看到两次才算真的空
+export async function ttList(run, sleep, { tries = 20, gap = 2500 } = {}) {
+  for (let i = 0, empties = 0; i < tries; i++) {
+    const s = await run(TT_LIST).catch(() => null);
+    if (s && (s.rows.length || ++empties >= 2)) return s;
+    if (!s) empties = 0;
+    await sleep(gap);
+  }
+  return null;
+}
+
+// ---------- 定时面板：新版是两个下拉（日期、时间）加时区；旧版是两个只读输入框（时间、日期），按浏览器时区 ----------
+export const TT_SCHEDULE = `(()=>{const b=document.querySelector('.scheduled-picker'), pageZone=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
+  if(!b) return {kind:'',date:'',clock:'',label:'',pageZone};
+  const txt=(e)=>((e&&(e.value||e.innerText))||'').replace(/\\s+/g,' ').trim(), n=[...b.querySelectorAll('.schedule-picker')], v=[...b.querySelectorAll('input')].map(txt);
+  if(n.length>=2) return {kind:'new',date:txt(n[0]),clock:txt(n[1]),label:txt(b.querySelector('.timezone-select')),pageZone};
+  return {kind:v.length>=2?'old':'',date:v.find(x=>/\\d{4}-\\d/.test(x))||'',clock:v.find(x=>/^\\d{1,2}:\\d{2}/.test(x))||'',label:'',pageZone};})()`;
+
+export const ttZone = (s, at, timezone, now) => pickZone({ label: s.label, pageZone: s.pageZone, fallback: timezone, at, now });
+export function ttCheckSchedule(s, at, timezone, now) {
+  const z = ttZone(s, at, timezone, now);
+  return z.error ? { ok: false, msg: z.error } : { ...checkWall(s.date, s.clock, z.zone, at), zone: z.zone };
+}
+
+// 内容披露：发布素材里怎么写 → 要勾哪几项
+export const TT_DISCLOSE = { your_brand: /自己|自有|your[\s_-]?brand/i, branded_content: /付费|合作|赞助|branded[\s_-]?content/i };
+export const ttDisclosure = (s) => Object.keys(TT_DISCLOSE).filter(k => TT_DISCLOSE[k].test(String(s || '')));

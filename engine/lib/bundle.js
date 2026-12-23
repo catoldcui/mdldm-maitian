@@ -12,6 +12,10 @@ export const PLATFORMS = {
   youtube: { name: 'YouTube', fields: { title: [1, 100], desc: [0, 5000] }, tags: { total: 500 }, links: true, noAngle: true },
   x: { name: 'X', fields: { text: [1, 25000] }, links: true },
   instagram: { name: 'Instagram', fields: { caption: [1, 2200] }, links: true, maxHashtags: 30, maxSec: 1200 },
+  // TikTok 网页上传的限制（2026-12-22）：
+  //   文案 4000 字、话题 50 个、定时 5 分钟一格、最早 15 分钟后、最远 10 天（部分账号 30 天）：来自 TikTok 公开的前端脚本，帮助页没读到，未在真实发布里核实；
+  //   最长 60 分钟、最大 30 GB、MP4 或 MOV：上传页上写着的文字，各账号可能不同，所以只提醒。文件大小这里读不到，不查。
+  tiktok: { name: 'TikTok', fields: { caption: [1, 4000] }, links: true, maxHashtags: 50, warnSec: 3600, minuteStep: 5, warnDays: 10 },
   ...extraSpecs,
 };
 
@@ -38,7 +42,7 @@ export function validate(b, files = null) {
   for (const [k, p] of Object.entries(b.covers || {})) if (!has(p)) errors.push(`找不到封面 ${k}：${p}`);
   if (b.schedule) {
     const t = Date.parse(b.schedule), now = Date.now();
-    if (isNaN(t)) errors.push(`定时发布时间看不懂：${b.schedule}（要写成 2026-11-05T18:00:00+08:00）`);
+    if (isNaN(t)) errors.push(`定时发布时间看不懂：${b.schedule}（要写成 2026-11-05 18:00，或带时区的 2026-11-05T18:00:00-08:00）`);
     else if (t < now + 2 * 3600e3) errors.push(`定时发布要晚于现在 2 小时以上：${b.schedule}`);
     else if (t > now + 14 * 86400e3) errors.push(`定时发布最多 14 天以内：${b.schedule}`);
   }
@@ -83,6 +87,13 @@ export function validate(b, files = null) {
     }
     if (spec.maxHashtags && (all.match(/#[^\s#]+/g) || []).length > spec.maxHashtags) errors.push(`${tag}：话题标签 ${(all.match(/#[^\s#]+/g) || []).length} 个，最多 ${spec.maxHashtags} 个`);
     if (spec.maxSec && b.durationSec > spec.maxSec) errors.push(`${tag}：视频 ${Math.round(b.durationSec / 60)} 分钟，网页上传最长 ${spec.maxSec / 60} 分钟`);
+    if (spec.warnSec && b.durationSec > spec.warnSec) warnings.push(`${tag}：视频 ${Math.round(b.durationSec / 60)} 分钟，上传页写的上限是 ${spec.warnSec / 60} 分钟`);
+    if (b.schedule && spec.minuteStep && Math.floor(Date.parse(b.schedule) / 60000) % spec.minuteStep) errors.push(`${tag}：定时的分钟只能是 ${spec.minuteStep} 的整数倍：${b.schedule}`);
+    if (b.schedule && spec.warnDays && Date.parse(b.schedule) > Date.now() + spec.warnDays * 86400e3) warnings.push(`${tag}：定时超过 ${spec.warnDays} 天，多数账号在网页上选不到，填写时会停下来`);
+    if (id === 'tiktok') {
+      if (/https?:\/\//.test(all)) warnings.push('TikTok：文案里的链接点不了，可以改成「主页简介里的链接」');
+      for (const d of p.disclosure || []) if (!['your_brand', 'branded_content'].includes(d)) errors.push(`TikTok：不认识的内容披露「${d}」，只能是 your_brand 或 branded_content`);
+    }
     if (id === 'instagram' && /https?:\/\//.test(all)) warnings.push('Instagram：配文里的链接点不了，可以改成「主页简介里的链接」');
     if (id === 'x') {
       const w = xWeight(p.text || '');

@@ -26,6 +26,7 @@ import { learnOn, learnUrl, GROUP_URL } from './learn.mjs';
 import { validateProject } from './validate.mjs';
 import { STORE_URL, pluginInfo, pluginDir, engineLabel } from './plugin.mjs';
 import { xExisting, xSubmit, ytRows, ytSubmit, zszCourses, douyinTopics, igExisting, igSubmit, threadsExisting, threadsSubmit } from './checks.mjs';
+import { ttRows } from './tiktok-check.mjs';
 import { holdPublishLock } from './publish-lock.mjs';
 import { timezone } from './timezone.mjs';
 import { toIso, hasOffset, instants, wallTime, wallText } from './when.mjs';
@@ -70,11 +71,11 @@ const projectOf = (ep, pj) => ({ dir: path.relative(config.rootPath, ep.dir), da
 // 停用的平台：config.disabled（系统页里开关）。从登录、体检、保活、发布、采粉丝里都去掉
 // 每次现读 config.disabled：网页「系统 → 平台」改的是同一个 config 对象，守护进程不用重启就生效
 export const DISABLED = { has: (id) => (config.disabled || []).includes(id) };
-const ALL_IDS = ['bilibili', 'xhs', 'douyin', 'channels', 'youtube', 'x', 'instagram', 'threads', ...(config.batches?.flat().includes('kuaishou') ? ['kuaishou'] : []), ...(config.batches?.flat().includes('zhihu') ? ['zhihu'] : []), ...(config.batches?.flat().includes('wechat') ? ['wechat'] : []), 'zsz'];
+const ALL_IDS = ['bilibili', 'xhs', 'douyin', 'channels', 'youtube', 'x', 'instagram', 'threads', 'tiktok', ...(config.batches?.flat().includes('kuaishou') ? ['kuaishou'] : []), ...(config.batches?.flat().includes('zhihu') ? ['zhihu'] : []), ...(config.batches?.flat().includes('wechat') ? ['wechat'] : []), 'zsz'];
 // 每次都重算：知识站可能在系统页停用（SITE 热更新），停用的平台由 config.disabled 决定
 const canPublish = id => id !== 'zsz' || !SITE?.salesOnly;
 const ALL = () => ALL_IDS.filter(id => (id !== 'zsz' || SITE) && !DISABLED.has(id) && canPublish(id));   // 没配自有站点就不管 zsz；停用的不管
-const LOGIN_PAGES = { wechat: 'https://mp.weixin.qq.com/', bilibili: 'https://member.bilibili.com/platform/upload/video/frame', xhs: 'https://creator.xiaohongshu.com/publish/publish?source=official&target=video', douyin: 'https://creator.douyin.com/creator-micro/content/upload', channels: 'https://channels.weixin.qq.com/platform/post/create', kuaishou: 'https://cp.kuaishou.com/article/publish/video', zhihu: 'https://www.zhihu.com/upload-video', youtube: 'https://studio.youtube.com/', x: 'https://x.com/home', instagram: 'https://www.instagram.com/', threads: 'https://www.threads.com/', get zsz() { return SITE ? SITE.admin : ''; } };
+const LOGIN_PAGES = { wechat: 'https://mp.weixin.qq.com/', bilibili: 'https://member.bilibili.com/platform/upload/video/frame', xhs: 'https://creator.xiaohongshu.com/publish/publish?source=official&target=video', douyin: 'https://creator.douyin.com/creator-micro/content/upload', channels: 'https://channels.weixin.qq.com/platform/post/create', kuaishou: 'https://cp.kuaishou.com/article/publish/video', zhihu: 'https://www.zhihu.com/upload-video', youtube: 'https://studio.youtube.com/', x: 'https://x.com/home', instagram: 'https://www.instagram.com/', threads: 'https://www.threads.com/', tiktok: 'https://www.tiktok.com/tiktokstudio/upload', get zsz() { return SITE ? SITE.admin : ''; } };
 
 // 上传批次：config.batches 里没写到的平台（比如新接入的 Threads）排在最后单独一批，避免被漏掉
 const BATCHES = () => { const b = config.batches || []; const rest = ALL_IDS.filter(id => !b.flat().includes(id)); return rest.length ? [...b, rest] : b; };
@@ -111,8 +112,8 @@ async function after(ep, pj, id, res) {
       const got = await douyinTopics(res.tabId).catch(() => []);
       if (got.length !== (p.topics || []).length) { setTask(ep.id, id, 'awaiting_user', `话题只识别了 ${got.length}/${p.topics.length} 个，发之前请补`); return; }
     }
-    // 知乎和国内平台一样只填写。没写进 config.manual 也不走自动提交，避免误点发布。
-    if (id === 'zhihu' || config.manual.includes(id)) { setTask(ep.id, id, 'awaiting_user', pj.schedule ? '已设定时，核对后点「定时发布」' : '核对后点发布'); return; }
+    // 知乎、TikTok 只填写。没写进 config.manual 也不走自动提交，避免误点发布。
+    if (id === 'zhihu' || id === 'tiktok' || config.manual.includes(id)) { setTask(ep.id, id, 'awaiting_user', pj.schedule ? '已设定时，核对后点「定时发布」' : '核对后点发布'); return; }
     if (id === 'zsz') {
       const cs = await zszCourses(p.title);
       if (cs.length === 1) setTask(ep.id, id, cs[0].vis === 'published' ? 'published' : 'scheduled', cs[0].vis === 'published' ? '已上线' : '转码中，完成后自动上线', { url: SITE.courseUrl(cs[0]) });
@@ -233,6 +234,13 @@ async function run() {
     else { setTask(ep.id, 'youtube', 'awaiting_user', `Studio 里已有 ${rows.length} 条同标题视频：${rows.join('；')}`); await notify(`⚠️ ${ep.name}\nYouTube Studio 里已有同标题视频（${rows.join('；')}），没有再上传，请先处理`); }
   } }
   if (todo.includes('instagram')) { const r = await lookupExisting(ep, 'instagram', () => igExisting(pj.platforms.instagram.caption, pj.schedule)); if (!r.ok) todo = todo.filter(i => i !== 'instagram'); else if (r.value) { const e = r.value; setTask(ep.id, 'instagram', e.count > 1 ? 'awaiting_user' : e.state, e.detail, { url: e.url }); todo = todo.filter(i => i !== 'instagram'); console.log('Instagram 上已经有这一期，跳过'); if (e.count > 1) await notify(`⚠️ ${ep.name}\nInstagram ${e.detail}，请去定时内容里删掉多余的`); } }
+  if (todo.includes('tiktok')) { const r = await lookupExisting(ep, 'tiktok', () => ttRows(pj.platforms.tiktok.caption), { fail: (rows) => rows == null ? 'TikTok Studio 作品列表没读到' : '' }); if (!r.ok) todo = todo.filter(i => i !== 'tiktok'); else if (r.value.length) {
+    const [e] = r.value, one = r.value.length === 1 && e.state !== '处理中';
+    todo = todo.filter(i => i !== 'tiktok');
+    setTask(ep.id, 'tiktok', one ? (e.state === '已安排' ? 'scheduled' : 'published') : 'awaiting_user', one ? `${e.state} ${e.label}` : `TikTok 上已有 ${r.value.length} 条同文案的作品：${r.value.map(x => `${x.state} ${x.label}`).join('；')}`, { url: one ? e.url : undefined });
+    console.log('TikTok 上已经有这一期，跳过');
+    if (!one) await notify(`⚠️ ${ep.name}\nTikTok 上已有同文案的作品，没有再上传，请先处理`);
+  } }
   if (todo.includes('threads')) { const r = await lookupExisting(ep, 'threads', () => threadsExisting(pj.platforms.threads.text)); if (!r.ok) todo = todo.filter(i => i !== 'threads'); else if (r.value) { setTask(ep.id, 'threads', r.value.state, r.value.detail, { url: r.value.url }); todo = todo.filter(i => i !== 'threads'); console.log('Threads 上已经有这条，跳过'); } }
   if (todo.includes('zsz')) { const r = await lookupExisting(ep, 'zsz', () => zszCourses(pj.platforms.zsz.title), { fail: (cs) => Array.isArray(cs) ? '' : '知识站课程列表没读到' }); if (!r.ok) todo = todo.filter(i => i !== 'zsz'); else if (r.value.length) { const cs = r.value; setTask(ep.id, 'zsz', cs[0].vis === 'published' ? 'published' : 'scheduled', '后台已有同名课程', { url: SITE.courseUrl(cs[0]) }); todo = todo.filter(i => i !== 'zsz'); } }
   // 知识站没有定时：建课转码完就直接上线、发 VIP 群通知。定时发布的期推迟到定时前 ZSZ_LEAD 分钟由守护进程建课

@@ -3,6 +3,7 @@ import { evaluate, withTab, sleep } from './driver.mjs';
 import { DOUYIN_CARD } from './account-douyin.mjs';
 import { SITE } from './site.mjs';
 import { ytList, ytSame } from './youtube-studio.mjs';
+import { ttList, ttSame } from './tiktok-studio.mjs';
 
 const J = JSON.stringify;
 // "1.2万" "578.3 萬" "6,017" "5.3K" → 数字
@@ -186,6 +187,13 @@ export const collectors = {
     const rows = await withTab('https://studio.youtube.com/', (t) => ytList((e) => evaluate(t, e), sleep), { wait: 5000 });
     const c = rows && ((id && rows.find(r => r.id === id)) || ytSame(rows, p.title)[0]);
     return c && { views: num(c.views), comments: num(c.comments), likes: num(c.likes) };
+  },
+  // TikTok Studio 作品列表：有链接按视频 ID 认，没有才按文案。列表里没有收藏和转发
+  async tiktok({ url, p }) {
+    const id = idOf(url, /\/video\/(\d+)/);
+    const list = await withTab('https://www.tiktok.com/tiktokstudio/content', (t) => ttList((e) => evaluate(t, e), sleep), { wait: 5000 });
+    const r = list && ((id && list.rows.find(x => x.url.includes(`/video/${id}`))) || ttSame(list, p.caption)[0]);
+    return r && { views: num(r.views), comments: num(r.comments), likes: num(r.likes) };
   },
   // X：视频帖 + 它引用的长文帖子一起算（长文链接记在任务备注里「长文 https://x.com/…/status/…」）
   async x({ url, detail }) {

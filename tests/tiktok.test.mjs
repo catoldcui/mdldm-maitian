@@ -1,0 +1,177 @@
+// TikTok：作品列表、定时面板（新旧两版）、文案和内容披露。页面表达式在假 DOM 里真的执行，不联网、不开浏览器。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { TT_LIST, ttTime, ttSame, ttList, ttDisclosure, ttCheckSchedule } from '../src/tiktok-studio.mjs';
+import { validate, PLATFORMS } from '../engine/lib/bundle.js';
+
+const LA = 'America/Los_Angeles', BJ = 'Asia/Shanghai', NOW = Date.parse('2026-12-23T08:00:00Z');   // 洛杉矶 12 月 23 日 0 点
+// 适配器里的等待不用真等：定时器立刻触发，时钟往前拨同样的时长
+const realTimeout = globalThis.setTimeout, realNow = Date.now; let skew = 0;
+globalThis.setTimeout = (fn, ms = 0, ...a) => { skew += ms; return realTimeout(fn, 0, ...a); };
+Date.now = () => realNow() + skew;
+
+// ---------- 作品列表 ----------
+const leaf = (t) => ({ innerText: t });
+const rowEl = (r) => ({ querySelector: (s) => s.includes('PostInfoCell_"]') ? {} : s.includes('PostInfoCell_a') ? (r.caption ? { innerText: r.caption, href: `https://www.tiktok.com/@someone/video/${r.id}` } : null) : s.includes('IconAlarm') ? (r.alarm ? {} : null) : s.includes('PrivacyCell') ? leaf(r.privacy || 'Everyone') : null,
+  querySelectorAll: (s) => s.includes('ItemRow_TUXText') ? (r.n || ['1,204', '35', '2']).map(leaf) : s.includes('PublishStageLabel') ? (r.labels || [r.label]).map(leaf) : [] });
+const header = { querySelector: () => null, querySelectorAll: () => [] };
+const listOf = (rows, { empty = false, zone = LA } = {}) => { const v = vm.runInContext(TT_LIST, vm.createContext({ Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: zone }) }) }, document: { querySelectorAll: () => rows === null ? [] : [header, ...rows.map(rowEl)], querySelector: () => empty ? {} : null } })); return v && JSON.parse(JSON.stringify(v)); };
+
+test('作品列表：没读到是 null，明确写着没有作品才是空', async () => {
+  assert.equal(listOf(null), null); assert.equal(listOf([]), null, '只有表头，还在加载');
+  assert.deepEqual(listOf(null, { empty: true }).rows, []);
+  assert.equal(await ttList(async () => null, async () => {}, { tries: 3 }), null);
+  let n = 0; assert.deepEqual(await ttList(async () => (n++, { rows: [], zone: '' }), async () => {}), { rows: [], zone: '' }); assert.equal(n, 2);
+});
+
+test('作品列表：状态、链接、数字；同文案两条都返回', () => {
+  const cap = 'Tie a bowline in 20 seconds #knots #howto';
+  const l = listOf([
+    { id: '71', caption: cap, label: 'Dec 25, 6:00\u202fPM', alarm: true },
+    { id: '72', caption: 'Tie a bowline in 20 seconds\n#knots #howto', labels: ['Pinned', 'Dec 20, 9:15 AM'] },
+    { id: '73', caption: cap, label: 'Under review' },
+    { id: '74', caption: cap + ' part 2', label: 'Dec 1, 9:00 AM' }, { id: '75', caption: '', label: 'Dec 1, 9:00 AM' }]);
+  const got = ttSame(l, cap, NOW);
+  assert.deepEqual(got.map(r => [r.state, r.url.split('/').pop()]), [['已安排', '71'], ['已发布', '72'], ['处理中', '73']]);
+  assert.equal(got[0].at, Date.parse('2026-12-26T02:00:00Z')); assert.equal(got[1].at, Date.parse('2026-12-20T17:15:00Z'));
+  assert.deepEqual([got[0].views, got[0].likes, got[0].comments, got[0].privacy], ['1,204', '35', '2', 'Everyone']);
+  assert.equal(ttSame(null, cap), null); assert.deepEqual(ttSame(l, ''), []);
+});
+
+test('时间标签：没写年份按今年，中英文、带偏移、跨年', () => {
+  for (const [s, z, want] of [
+    ['Dec 25, 6:00 PM', LA, '2026-12-26T02:00:00Z'], ['Jul 4, 6:30 PM', LA, '2026-07-05T01:30:00Z'], ['12月25日 18:00', LA, '2026-12-26T02:00:00Z'],
+    ['Jan 2, 2027, 9:00 AM', LA, '2027-01-02T17:00:00Z'], ['Dec 26, 10:00 AM', BJ, '2026-12-26T02:00:00Z'], ['Dec 25, 6:00 PM (GMT-8)', BJ, '2026-12-26T02:00:00Z'],
+  ]) assert.equal(ttTime(s, z, NOW), Date.parse(want), s);
+  for (const s of ['Under review', 'Dec 25', '', '6:00 PM']) assert.equal(ttTime(s, LA, NOW), null, s);
+});
+
+// ---------- 填写 ----------
+let page = null;
+globalThis.chrome = { runtime: { id: 'test' }, debugger: { onDetach: { addListener() {} }, async attach() {}, async detach() {}, async sendCommand(_t, m, p) {
+  if (m === 'Runtime.evaluate') { const v = vm.runInContext(p.expression, page.ctx); return p.returnByValue ? { result: { value: v === undefined ? undefined : JSON.parse(JSON.stringify(v)) } } : { result: v ? { objectId: v } : {} }; }
+  if (m === 'DOM.setFileInputFiles') page.upload(p.files);
+  if (m === 'Input.insertText') page.type(p.text);
+  if (m === 'Input.dispatchKeyEvent' && p.type === 'rawKeyDown') page.key(p.key, p.commands);
+  if (m === 'Input.dispatchMouseEvent' && p.type === 'mouseReleased') page.hit(p.x);
+  return {};
+} } };
+const { default: tiktok } = await import('../engine/lib/platforms/tiktok.js');
+
+// 假上传页：kind = new | new12 | old。点击按「横坐标 = 元素编号」命中，和真实鼠标点击走同一条路
+function fakePage({ kind = 'new', zone = LA, label = '', consent = false, priv = false, shift = 0, reset = false } = {}) {
+  const els = []; let active = null, picker = false, open = '', month = { y: 2026, m: 12 }, posted = 0, popup = false;
+  const el = (o = {}) => { const e = Object.defineProperties({ innerText: '', getClientRects: () => [1], scrollIntoView() {}, getBoundingClientRect: () => ({ x: els.indexOf(e), y: 0, width: 0, height: 0 }), focus() { active = e; }, click() { e.onclick && e.onclick(); }, querySelector: (s) => e.querySelectorAll(s)[0] || null, querySelectorAll: () => [] }, Object.getOwnPropertyDescriptors(o)); els.push(e); return e; };
+  const st = { date: { y: 2026, m: 12, d: 23 }, hh: 0, mm: 30, caption: '', disclosed: false, boxes: [false, false], files: null };
+  const M = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' '), p2 = (n) => String(n).padStart(2, '0');
+  const hour = () => (st.hh + shift + 24) % 24, h12 = kind === 'new12';
+  const clockText = () => h12 ? `${hour() % 12 || 12}:${p2(st.mm)} ${hour() >= 12 ? 'PM' : 'AM'}` : `${p2(hour())}:${p2(st.mm)}`;
+  const box = el({ get innerText() { return st.caption; } }), file = el({ accept: '.mp4,.mov' });
+  const radio = el({ disabled: priv, onclick() { picker = !consent; } }), post = el({ onclick() { posted++; } });
+  const dateNew = el({ onclick() { open = 'date'; } }), timeNew = el({ onclick() { open = 'time'; } });
+  const wrap = (combo, text) => el({ get innerText() { return text(); }, querySelectorAll: () => [combo] });
+  const pDate = wrap(dateNew, () => `${M[st.date.m - 1]} ${st.date.d}, ${st.date.y}`), pTime = wrap(timeNew, clockText);
+  const dateOld = el({ get value() { return `${st.date.y}-${p2(st.date.m)}-${p2(st.date.d)}`; }, onclick() { open = 'date'; } }), timeOld = el({ get value() { return clockText(); }, onclick() { open = 'time'; } });
+  const move = (n) => { const i = month.y * 12 + month.m - 1 + n; month = { y: Math.floor(i / 12), m: i % 12 + 1 }; };
+  const prev = el({ onclick: () => move(-1) }), next = el({ onclick: () => move(1) });
+  const days = Array.from({ length: 31 }, (_, i) => el({ innerText: String(i + 1), onclick() { st.date = { ...month, d: i + 1 }; } }));
+  const panel = el({ querySelectorAll: (s) => s === '.arrow' || s.includes('not([data-outside])') ? [prev, next] : s.includes('data-outside="false"') || s === '.days-wrapper .day.valid' ? days : [] });
+  const col = (vals, set) => { const o = vals.map((v, i) => el({ innerText: String(v), onclick: () => set(v, i) })); return el({ opts: o, querySelectorAll: () => o }); };
+  const range = (n, step = 1, from = 0) => Array.from({ length: n }, (_, i) => p2(i * step + from));
+  const hours = h12 ? col(range(12, 1, 1), (v) => { st.hh = +v % 12 + (st.hh >= 12 ? 12 : 0); }) : col(range(24), (v) => { st.hh = +v; }), mins = col(range(12, 5), (v) => { st.mm = +v; }), mer = col(['AM', 'PM'], (_, i) => { st.hh = st.hh % 12 + i * 12; });
+  const sw = el({ onclick() { st.disclosed = !st.disclosed; } }), checks = [0, 1].map(i => el({ get checked() { return st.boxes[i]; }, onclick() { st.boxes[i] = !st.boxes[i]; } }));
+  const disc = el({ querySelectorAll: (s) => s.includes('.switch') ? [sw] : st.disclosed ? checks : [] });
+  const sched = el({ querySelectorAll: (s) => kind.startsWith('new') ? { '.schedule-picker': [pDate, pTime], '.timezone-select': label ? [el({ innerText: label })] : [] }[s] || [] : s === 'input' ? [timeOld, dateOld] : [] });
+  const all = (s) => {
+    if (s === '.scheduled-picker .schedule-picker [role=combobox]') return [dateNew, timeNew];
+    if (s === '.scheduled-picker input') return [timeOld, dateOld];
+    if (s === '.schedule-picker-panel' || s === '.calendar-wrapper') return open === 'date' ? [panel] : [];
+    if (s === '[role=listbox]') return open === 'time' ? (h12 ? [hours, mins, mer] : [hours, mins]) : [];
+    if (s.includes('timepicker-left')) return open === 'time' ? hours.opts : [];
+    if (s.includes('timepicker-right')) return open === 'time' ? mins.opts : [];
+    throw new Error(`假页面不认识 ${s}`);
+  };
+  const one = (s) => s.startsWith('input[type=file]') ? file : s.includes('caption_container') ? (st.files ? box : null) : s.includes('postSchedule') ? radio : s === '.scheduled-picker' ? (picker ? sched : null) : s.includes('disclose_content') ? disc : s.includes('upload_status') ? null : null;
+  const ctx = vm.createContext({ Number, NaN, Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: zone }) }) }, document: { querySelector: one, querySelectorAll: all } });
+  let all_ = false;
+  return { ctx, st, post, get posted() { return posted; },
+    upload(f) { st.files = f; st.caption = 'final_export_v3'; },
+    type(t) { st.caption = all_ ? t : st.caption + t; all_ = false; popup = /[#@]\S*$/.test(st.caption); },
+    key(k, c) { if (c && c.includes('selectAll')) all_ = true; else if (k === 'Backspace') { st.caption = all_ ? '' : st.caption.slice(0, -1); all_ = false; } else if (k === 'Enter') st.caption += popup ? 'WRONG_SUGGESTION' : '\n'; },
+    hit(i) { els[i].click(); if (reset) st.date = { y: 2026, m: 12, d: 23 }; } };
+}
+async function fill(p, schedule, { timezone = LA } = {}) {
+  const out = { log: [], note: [], fail: [] };
+  const ctx = { tabId: 1, p, video: '/v/short.mp4', cover: () => null, timezone, scheduleAt: schedule ? Date.parse(schedule) : null, log: (m) => out.log.push(m), note: (m) => out.note.push(m), fail: (m) => out.fail.push(m) };
+  await tiktok.fill(ctx); return Object.assign(out, { ctx });
+}
+const CAP = 'Tie a bowline in 20 seconds\n\nSave this for later\n#knots #howto';
+
+for (const [name, o, iso, date, hh, mm] of [
+  ['新版 · 太平洋 · 冬令时', { label: '(GMT-8) Los Angeles' }, '2026-12-25T18:00:00-08:00', [2026, 12, 25], 18, 0],
+  ['新版 · 12 小时制 · 下午', { kind: 'new12' }, '2026-12-25T18:05:00-08:00', [2026, 12, 25], 18, 5],
+  ['新版 · 12 小时制 · 午夜', { kind: 'new12' }, '2026-12-26T00:00:00-08:00', [2026, 12, 26], 0, 0],
+  ['新版 · 跨年翻一个月', {}, '2027-01-01T09:15:00-08:00', [2027, 1, 1], 9, 15],
+  ['新版 · 北京时区页面', { zone: BJ, label: 'GMT+8' }, '2026-12-25T18:00:00-08:00', [2026, 12, 26], 10, 0],
+  ['新版 · 定时在夏令时', {}, '2027-07-04T18:30:00-07:00', [2027, 7, 4], 18, 30],
+  ['旧版 · 太平洋', { kind: 'old' }, '2026-12-25T18:00:00-08:00', [2026, 12, 25], 18, 0],
+  ['旧版 · 北京', { kind: 'old', zone: BJ }, '2027-01-02T01:55:00+08:00', [2027, 1, 2], 1, 55],
+]) test(`填写和定时：${name}`, async () => {
+  page = fakePage(o);
+  const r = await fill({ caption: CAP }, iso);
+  assert.deepEqual(r.fail, []);
+  assert.deepEqual([page.st.date.y, page.st.date.m, page.st.date.d], date); assert.deepEqual([page.st.hh, page.st.mm], [hh, mm]);
+  assert.equal(page.st.caption.replace(/ $/gm, ''), CAP); assert.deepEqual(page.st.files, ['/v/short.mp4']);
+  assert.equal(page.posted, 0);
+});
+
+test('页面显示差 16 小时、日期被重置：都报错', async () => {
+  page = fakePage({ shift: 8 }); assert.match((await fill({ caption: CAP }, '2026-12-25T10:00:00-08:00')).fail.join(), /定时没设对.*差 8 小时/);
+  page = fakePage({ reset: true }); assert.match((await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00')).fail.join(), /定时没设对/);
+  const s = { date: 'Dec 26, 2026', clock: '10:00', label: '', pageZone: LA };
+  assert.match(ttCheckSchedule(s, Date.parse('2026-12-26T02:00:00Z'), LA, NOW).msg, /差 16 小时/);
+});
+
+test('弹出要同意的说明、仅自己可见、时区对不上：不替用户点，停下说明', async () => {
+  page = fakePage({ consent: true }); assert.match((await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00')).fail.join(), /自己看完再决定/);
+  page = fakePage({ priv: true }); assert.match((await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00')).fail.join(), /不能定时/);
+  page = fakePage({ label: 'GMT+3' }); assert.match((await fill({ caption: CAP }, '2026-12-25T18:00:00-08:00')).fail.join(), /对不上/);
+});
+
+test('没有定时、没有封面也能填；传完再核对一遍文案', async () => {
+  page = fakePage(); const r = await fill({ caption: 'Hello' }, null);
+  assert.deepEqual(r.fail, []); assert.equal(page.st.caption, 'Hello'); assert.ok(r.note.some(n => /内容披露/.test(n)));
+  page.st.caption = 'final_export_v3'; await tiktok.afterUpload(r.ctx);
+  assert.match(r.fail.join(), /文案和 publish\.json 不一致/);
+});
+
+test('内容披露：写了才动，勾对应的那一项', async () => {
+  for (const [d, want] of [[['your_brand'], [true, false]], [['branded_content'], [false, true]], [['your_brand', 'branded_content'], [true, true]]]) {
+    page = fakePage(); const r = await fill({ caption: 'Hi', disclosure: d }, null);
+    assert.deepEqual(r.fail, []); assert.deepEqual(page.st.boxes, want);
+  }
+  page = fakePage(); await fill({ caption: 'Hi' }, null); assert.equal(page.st.disclosed, false);
+  assert.deepEqual(['自己的品牌', 'Your brand', '付费合作', 'branded content', '无', ''].map(ttDisclosure), [['your_brand'], ['your_brand'], ['branded_content'], ['branded_content'], [], []]);
+});
+
+test('适配器里没有点 Post 的代码', async () => {
+  const s = (await import('node:fs')).readFileSync(new URL('../engine/lib/platforms/tiktok.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(s, /post_video_button|save_draft_button|discard_post_button/);
+});
+
+// ---------- 校验 ----------
+test('校验：没有封面能过；字数、话题数、分钟、天数', () => {
+  const at = (d, m = 0) => new Date(Math.floor((Date.now() + d * 86400e3) / 36e5) * 36e5 + m * 60000).toISOString();
+  const V = (tiktok, o = {}) => validate({ version: 1, video: 'a.mp4', covers: {}, platforms: { tiktok: { covers: [], ...tiktok } }, ...o });
+  assert.deepEqual(V({ caption: CAP }, { schedule: at(3, 5) }), { errors: [], warnings: [] });
+  assert.deepEqual(validate({ version: 1, video: 'a.mp4', platforms: { youtube: { covers: [], title: 'Quick knot tip', desc: 'Bowline. #shorts', tags: ['knots'] } } }), { errors: [], warnings: [] });
+  assert.match(V({ caption: '' }).errors.join(), /caption 为空/);
+  assert.match(V({ caption: 'a'.repeat(4001) }).errors.join(), /超过上限 4000/);
+  assert.match(V({ caption: Array.from({ length: 51 }, (_, i) => `#t${i}`).join(' ') }).errors.join(), /最多 50 个/);
+  assert.match(V({ caption: 'x' }, { schedule: at(3, 7) }).errors.join(), /5 的整数倍/);
+  assert.match(V({ caption: 'x' }, { schedule: at(12) }).warnings.join(), /超过 10 天/);
+  assert.match(V({ caption: 'x' }, { durationSec: 3700 }).warnings.join(), /60 分钟/);
+  assert.match(V({ caption: 'x', disclosure: ['ads'] }).errors.join(), /不认识的内容披露/);
+  assert.equal(PLATFORMS.tiktok.name, 'TikTok');
+});

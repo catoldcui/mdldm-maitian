@@ -3,8 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
-const realTimeout = globalThis.setTimeout;
-globalThis.setTimeout = (fn, ms, ...a) => realTimeout(fn, 0, ...a);   // 适配器里的等待不用真等
+// 适配器里的等待不用真等：定时器立刻触发，时钟往前拨同样的时长
+const realTimeout = globalThis.setTimeout, realNow = Date.now; let skew = 0;
+globalThis.setTimeout = (fn, ms = 0, ...a) => { skew += ms; return realTimeout(fn, 0, ...a); };
+Date.now = () => realNow() + skew;
 let page = null;
 globalThis.chrome = { runtime: { id: 'test' }, debugger: { onDetach: { addListener() {} }, async attach() {}, async detach() {},
   async sendCommand(_t, method, p) {

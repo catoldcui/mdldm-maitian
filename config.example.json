@@ -6,6 +6,7 @@
   "plugin": "bundled",
   "bridge": "http://127.0.0.1:8765",
   "driver": "direct",
+  "timezone": "",
   "learnLinks": true,
   "chromePort": 9333,
   "chromeProfile": "~/publish-hub/chrome-profile",
@@ -13,9 +14,9 @@
   "rootPath": "/Volumes/<NAS 共享名>/视频导出",
   "nasUrl": "smb://<用户名>@<NAS 地址>/<共享名>",
 
-  "batches": [["bilibili", "douyin"], ["xhs", "channels"], ["zsz", "x"], ["youtube"], ["instagram", "threads"]],
-  "auto": ["zsz", "x", "youtube", "instagram", "threads"],
-  "manual": ["bilibili", "douyin", "xhs", "channels"],
+  "batches": [["bilibili", "douyin"], ["xhs", "channels"], ["zsz", "x"], ["youtube", "tiktok"], ["instagram", "threads"]],
+  "auto": ["zsz", "x", "instagram", "threads"],
+  "manual": ["bilibili", "douyin", "xhs", "channels", "youtube", "tiktok"],
 
   "keepAlive": ["channels"],
   "keepAliveMinutes": 60,

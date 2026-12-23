@@ -8,6 +8,8 @@ import { SITE } from './site.mjs';
 db.exec(`CREATE TABLE IF NOT EXISTS followers (day TEXT, platform TEXT, total INTEGER, gain INTEGER, loss INTEGER, source TEXT, collected_at TEXT, PRIMARY KEY (day, platform));`);
 const dayOf = (d) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 export const today = () => dayOf(Date.now());
+// 「点赞 / 粉丝 / 关注」各是一行，只取粉丝那行
+export const TT_FANS = `([...document.querySelectorAll('[data-tt="NewHome_UserInfo_FlexRow"]')].map(e=>e.innerText.trim()).filter(t=>/^(Followers|粉丝|粉絲)\\s*\\n?\\s*[\\d.,]+/.test(t))[0]||'')`;
 const get = (u) => `fetch(${JSON.stringify(u)},{credentials:'include'}).then(r=>r.json())`;
 // 视频号页面在 shadow DOM 里，按文字节点读
 const SHADOW_TEXT = `(()=>{const R=document.querySelector('wujie-app')&&document.querySelector('wujie-app').shadowRoot;if(!R)return '';const w=document.createTreeWalker(R,NodeFilter.SHOW_TEXT);let s=[],x;while(x=w.nextNode()){const p=x.parentElement;if(p&&/STYLE|SCRIPT/.test(p.tagName))continue;const v=x.textContent.trim().replace(/\\s+/g,' ');if(v)s.push(v)}return s.join(' | ')})()`;
@@ -136,6 +138,12 @@ export const followerCollectors = {
   async youtube() {
     const text = await withTab('https://studio.youtube.com/', async (t) => { for (let i = 0; i < 8; i++) { await sleep(2500); const s = await evaluate(t, `document.body.innerText`).catch(() => ''); if (/当前订阅人数|Current subscribers/.test(s)) return s; } return ''; }, { wait: 9000 });
     const total = num(((text || '').match(/(?:当前订阅人数|Current subscribers)\s*\n?\s*([\d,.]+\s*[万KM]?)/) || [])[1]);
+    return total != null && { total, history: [] };
+  },
+  // TikTok Studio 首页：「Followers\n123」
+  async tiktok() {
+    const text = await withTab('https://www.tiktok.com/tiktokstudio', async (t) => { for (let i = 0; i < 8; i++) { await sleep(2500); const s = await evaluate(t, TT_FANS).catch(() => ''); if (s) return s; } return ''; }, { wait: 5000 });
+    const total = num(((text || '').match(/(?:Followers|粉丝|粉絲)\s*\n?\s*([\d,.]+\s*[万萬KM]?)/) || [])[1]);
     return total != null && { total, history: [] };
   },
   async x() {

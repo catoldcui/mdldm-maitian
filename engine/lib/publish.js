@@ -11,10 +11,11 @@ import channels from './platforms/channels.js';
 import youtube from './platforms/youtube.js';
 import x from './platforms/x.js';
 import instagram from './platforms/instagram.js';
+import tiktok from './platforms/tiktok.js';
 import { adapters as extraAdapters } from './platforms/extra.js';
 
-export const ADAPTERS = { bilibili, xhs, douyin, channels, youtube, x, instagram, ...extraAdapters };
-export const ORDER = ['bilibili', 'xhs', 'douyin', 'channels', 'youtube', 'x', 'instagram', ...Object.keys(extraAdapters)];
+export const ADAPTERS = { bilibili, xhs, douyin, channels, youtube, x, instagram, tiktok, ...extraAdapters };
+export const ORDER = ['bilibili', 'xhs', 'douyin', 'channels', 'youtube', 'x', 'instagram', 'tiktok', ...Object.keys(extraAdapters)];
 
 // 在 NAS 根目录（如 视频导出/）下找 publish.json，最多往下 3 层；
 // 只有视频、还没有 publish.json 的目录记为草稿（draft），可以用 AI 写文案生成
