@@ -145,13 +145,13 @@ const target = join(dir, 'publish.json');
 if (existsSync(target)) {
   const old = JSON.parse(readFileSync(target, 'utf8'));
   if ('publish' in old) out.publish = old.publish;
-  // 手动写的评论也保留，但要说出来：素材里删掉了链接的话，留着就会发出去
-  const keep = (to, from, tag) => { if (!('comment' in from) || 'comment' in to) return; to.comment = from.comment; notes.push(`${tag}：素材里没写评论，保留了 publish.json 里原来的 ${JSON.stringify(from.comment)}；不要的话从 publish.json 里删掉`); };
-  keep(out, old, '整期');
+  // 评论以素材为准：素材里没写就去掉旧的，并说出来。少发了可以补，发错了是公开的
+  const dropped = (to, from, tag, how) => { if ('comment' in from && !('comment' in to)) notes.push(`${tag}：素材里没写评论，去掉了 publish.json 里原来的 ${JSON.stringify(from.comment)}；想保留就写回素材${how}`); };
+  dropped(out, old, '整期', '头部「> 评论链接：」');
   for (const [k, p] of Object.entries(old.platforms || {})) if (out.platforms[k]) {
     if (p.skip) out.platforms[k].skip = p.skip;
     if ('publish' in p) out.platforms[k].publish = p.publish;
-    keep(out.platforms[k], p, k);
+    dropped(out.platforms[k], p, k, '那一节「**评论链接：**」');
   }
 }
 writeFileSync(target, JSON.stringify(out, null, 2) + '\n');

@@ -91,7 +91,8 @@ function table(eid) {
 
 // ---------- 视频公开后，在自己视频下发一条带链接的评论（publish.json 写了 comment 才发） ----------
 // 每条视频每家只发一条，记在 meta 里，按视频编号记：posted 已发；clicked 点过发送但没看到；stopped 没点就停下了。
-// 和视频自己的发布状态分开：评论成不成，都不改 tasks
+// 和视频自己的发布状态分开：评论成不成，都不改 tasks。
+// publish:false 和 --no-publish 只管点不点发布，不管评论：视频公开了，不管是谁点的，写了链接就发
 const COMMENT_CN = { posted: '已发', clicked: '点过发送，没确认上', stopped: '没发' };
 const commentKey = (t) => { const v = t && t.url && COMMENT_SITES.includes(t.platform) ? videoKey(t.platform, t.url) : ''; return v && `comment:${t.platform}:${v}`; };
 function commentRecord(t) { const k = commentKey(t), v = k && getMeta(k); return v ? JSON.parse(v) : null; }
@@ -105,7 +106,6 @@ async function comment(ep, pj, id, { again = false } = {}) {
   try {
     const c = commentOf(pj, id);
     if (!c) return '没写评论链接，不发评论';
-    if (saidNo(pj, id)) return 'publish.json 里还写着先不发布（publish:false），不发评论。视频已经公开、也想发评论的话，把它删掉再运行 hub comment';
     if (!t || t.state !== 'published') return `视频还没确认公开（${t ? STATE_CN[t.state] || t.state : '没有记录'}），不发评论`;
     if (!key) return t.url ? `视频链接「${t.url}」认不出是哪条视频，不发评论` : '还没拿到视频链接，不发评论';
     if (old && (old.state === 'posted' || !again)) return `${COMMENT_CN[old.state]}（${old.detail}）`;
@@ -132,20 +132,19 @@ async function commentCommand() {
   await drv.ensure();
   const held = holdPublishLock(ep.id);
   try {
-    const ask = todo.filter(id => !saidNo(pj, id) && commentRecord(getTask(ep.id, id))?.state !== 'posted');
+    const ask = todo.filter(id => commentRecord(getTask(ep.id, id))?.state !== 'posted');
     if (ask.length) await sync(ep, ask, true).catch((e) => console.log(`状态没取到，按上次记的来：${e.message}`));
     for (const id of todo) console.log(`${NAMES[id]} 评论：${await comment(ep, pj, id, { again: true })}`);
   } finally { held.release(); }
 }
 
-// 还等着发评论的：写了链接、没说先不发布、还没试过。写错了也算，发的时候会记下原因
-const wantsComment = (ep, pj, id) => { if (!pj.platforms[id] || saidNo(pj, id) || commentRecord(getTask(ep.id, id))) return false; try { return !!commentOf(pj, id); } catch { return true; } };
+// 还等着发评论的：写了链接、还没试过。写错了也算，发的时候会记下原因
+const wantsComment = (ep, pj, id) => { if (!pj.platforms[id] || commentRecord(getTask(ep.id, id))) return false; try { return !!commentOf(pj, id); } catch { return true; } };
 
-// hub submit 之后附的一句：评论发了没有；没发的，什么时候发、为什么不发。没写链接就不说
+// hub submit 之后附的一句：评论发了没有，没发的什么时候发。没写链接就不说
 function commentNote(ep, pj, id) {
   const old = commentRecord(getTask(ep.id, id)); if (old) return `评论：${COMMENT_CN[old.state]}（${old.detail}）`;
-  if (wantsComment(ep, pj, id)) return `评论：等视频公开后再发。守护进程开着会自动发；没开的话，公开后运行 hub comment ${ep.id}`;
-  try { return commentOf(pj, id) ? `评论：publish.json 里还写着 publish:false，不会发。要发就把它删掉，视频公开后运行 hub comment ${ep.id}` : ''; } catch (e) { return `评论：${e.message}`; }
+  return wantsComment(ep, pj, id) ? `评论：等视频公开后再发。守护进程开着会自动发；没开的话，公开后运行 hub comment ${ep.id}` : '';
 }
 
 // 守护进程：已经公开、拿到链接的，发一次。停下过的不再试

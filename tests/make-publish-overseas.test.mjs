@@ -65,10 +65,16 @@ test('评论链接：头部管整期，写在 YouTube / TikTok 节里只管那�
   assert.match(run(t, `${md()}\n\n## 八、X\nA knot.\n**评论链接：** ${L}\n`).out, /X：不能写评论链接/);
 });
 
-test('重新生成：手动写的评论留着并说出来，素材里写了就以素材为准', (t) => {
-  const old = { comment: { link: 'https://example.com/old', text: 'Old' }, platforms: { youtube: { comment: { link: 'https://example.com/yt' } } } };
-  const kept = run(t, md(), { old }); assert.deepEqual(kept.pj.comment, old.comment); assert.deepEqual(kept.pj.platforms.youtube.comment, old.platforms.youtube.comment); assert.match(kept.out, /整期：素材里没写评论，保留了/); assert.match(kept.out, /youtube：素材里没写评论/);
-  const r = run(t, md().replace('> 序号：1\n', '> 序号：1\n> 评论链接：https://example.com/new\n'), { old: { comment: old.comment } }); assert.deepEqual(r.pj.comment, { link: 'https://example.com/new' }); assert.doesNotMatch(r.out, /保留了/);
+test('重新生成：评论以素材为准，素材里没写就去掉旧的并说出来', (t) => {
+  const old = { publish: false, comment: { link: 'https://example.com/old', text: 'Old' }, platforms: { youtube: { comment: { link: 'https://example.com/yt' } }, tiktok: { publish: false, comment: { link: 'https://example.com/tt' } } } };
+  const head = md().replace('> 序号：1\n', '> 序号：1\n> 评论链接：https://example.com/new\n');
+  const none = run(t, md(), { old }); assert.equal(none.status, 0, none.out);
+  for (const o of [none.pj, none.pj.platforms.youtube, none.pj.platforms.tiktok]) assert.ok(!('comment' in o));
+  assert.match(none.out, /整期：素材里没写评论，去掉了 publish\.json 里原来的 .*example\.com\/old.*想保留就写回素材/); assert.match(none.out, /youtube：素材里没写评论，去掉了.*example\.com\/yt/); assert.match(none.out, /tiktok：素材里没写评论，去掉了.*example\.com\/tt/);
+  assert.equal(none.pj.publish, false); assert.equal(none.pj.platforms.tiktok.publish, false);   // 先不发布照样留着
+  const top = run(t, head, { old }); assert.deepEqual(top.pj.comment, { link: 'https://example.com/new' }); assert.ok(!('comment' in top.pj.platforms.youtube)); assert.doesNotMatch(top.out, /整期：素材里没写评论/); assert.match(top.out, /youtube：素材里没写评论/);
+  const own = run(t, md({ extra: '**评论链接：** https://example.com/own\n' }), { old }); assert.deepEqual(own.pj.platforms.tiktok.comment, { link: 'https://example.com/own' }); assert.ok(!('comment' in own.pj)); assert.doesNotMatch(own.out, /tiktok：素材里没写评论/);
+  assert.doesNotMatch(run(t, md(), { old: { platforms: { youtube: {} } } }).out, /素材里没写评论/, '本来就没有的不提');
 });
 
 test('内容披露：写了才有，看不懂会提醒', (t) => {

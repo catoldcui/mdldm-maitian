@@ -82,12 +82,20 @@ for (const site of EN) {
     f.hub('comment', 'ep'); assert.equal(sent(f), 1);
   });
 
-  for (const [name, o] of [['整期', { plan: { comment, publish: false } }], ['单个平台', { plan: { comment }, platform: { publish: false } }]]) test(`${site} · ${name} publish:false：不发评论，删掉以后才发`, (t) => {
-    const f = setup(t, site, { timed: false, ...o }); f.run(); assert.equal(f.task().state, 'awaiting_user');
-    assert.match(f.hub('comment', 'ep').out, /先不发布/); assert.match(f.hub('submit', 'ep', f.id).out, /已发布[\s\S]*评论：publish\.json 里还写着 publish:false，不会发/); f.patch(live(S)); assert.match(f.hub('comment', 'ep').out, /先不发布/);
-    assert.equal(opened(f), 0); assert.equal(sent(f), 0); assert.equal(f.task().state, 'published');
-    f.project({ publish: undefined, platforms: { [S.id]: { title: TEXT, caption: TEXT } } }); f.hub('comment', 'ep'); assert.equal(sent(f), 1);
-  });
+  for (const [name, o, args] of [['整期 publish:false', { plan: { comment, publish: false } }, []], ['单个平台 publish:false', { plan: { comment }, platform: { publish: false } }, []], ['--no-publish', { plan: { comment } }, ['--no-publish']]]) {
+    const held = (t) => {   // 填好停着、还没公开：不发，也不打开视频页
+      const f = setup(t, site, { timed: false, ...o }); assert.match(f.run(...args), /等视频公开后再发/); assert.equal(f.task().state, 'awaiting_user');
+      assert.match(f.hub('comment', 'ep', ...args).out, /还没确认公开（待你点发布）/); assert.equal(opened(f), 0); assert.equal(sent(f), 0); assert.equal(record(f), null); return f;
+    };
+    test(`${site} · ${name}：没公开不发；用 hub submit 发出去以后照样发评论，只发一次`, (t) => {
+      const f = held(t); assert.match(f.hub('submit', 'ep', f.id, ...args).out, /已发布[\s\S]*评论：已发/);
+      f.hub('comment', 'ep', ...args); assert.deepEqual(f.state().clicks, [S.now, '评论']); assert.equal(record(f).state, 'posted'); assert.equal(f.task().state, 'published');
+    });
+    test(`${site} · ${name}：你自己在页面上点了发布，公开后 hub comment 照样发一次`, (t) => {
+      const f = held(t); f.patch(live(S)); assert.match(f.hub('comment', 'ep', ...args).out, /评论：已发/);
+      f.hub('comment', 'ep', ...args); assert.deepEqual(f.state().clicks, ['评论'], '代码没替你点发布'); assert.equal(f.task().state, 'published');
+    });
+  }
 
   test(`${site} · 发布状态没确认上：不发`, (t) => {
     const f = now(t, site, {}, { extra: { listAfterClick: S.drafts } }); f.run();
@@ -188,9 +196,11 @@ test('hub submit 之后说清楚评论的情况；视频链接没拿到或认不
 
 // ---------- 守护进程 ----------
 async function daemon(t, f, until) {
+  // 巡检的下次时间和各种「多久一次」都存在库里：清掉，每次启动都真的巡检一轮
+  f.sql("DELETE FROM meta WHERE key LIKE 'schedule:%' OR key = 'daemonCheckAttempt' OR key LIKE 'doctor%' OR key LIKE 'commentTry:%' OR key LIKE 'remind:%'");
   const p = spawn(process.execPath, ['src/hub.mjs', 'daemon'], { cwd: f.dir, env: { ...f.env, FAKE_SLOW: '1' }, stdio: 'ignore' }), end = new Promise(r => p.once('exit', r)); t.after(() => p.kill('SIGKILL'));
   for (let i = 0; i < 400 && !until(); i++) await new Promise(r => setTimeout(r, 25));
-  p.kill('SIGKILL'); await end;
+  p.kill('SIGKILL'); await end; assert.ok(until(), '守护进程没做到该做的那一步');
 }
 const swept = (f) => () => f.sql("SELECT value FROM meta WHERE key = 'doctorDay'").length > 0;   // 巡检走到最后一步了
 
@@ -199,13 +209,20 @@ for (const site of EN) test(`${site} · 守护进程：确认公开以后自己�
   f.sql("UPDATE episodes SET schedule = ?", new Date(Date.now() - 3600e3).toISOString());
   await daemon(t, f, () => record(f)?.state === 'posted');
   assert.equal(f.task().state, 'published'); assert.equal(sent(f), 1); assert.equal(record(f).state, 'posted');
-  f.sql("DELETE FROM meta WHERE key LIKE 'commentTry:%' OR key LIKE 'doctor%'"); await daemon(t, f, swept(f)); assert.equal(sent(f), 1);
+  await daemon(t, f, swept(f)); assert.equal(sent(f), 1, '再巡检一轮也不重发');
 });
 
-test('守护进程：停下过的、点过的、说了不发布的都不再试', async (t) => {
-  for (const [watch, o] of [[{ mine: false }, {}], [{ after: 'none' }, {}], [{}, { plan: { comment, publish: false } }]]) {
-    const f = now(t, 'TikTok 英文', watch, o); f.run(); if (o.plan) { f.hub('submit', 'ep', 'tiktok'); assert.equal(f.task().state, 'published'); }
+for (const site of EN) test(`${site} · 守护进程：publish:false 的，你自己点了发布、公开以后也发一次；没公开不发`, async (t) => {
+  const f = now(t, site, {}, { plan: { comment, publish: false } }); f.run(); await daemon(t, f, swept(f));
+  assert.equal(f.task().state, 'awaiting_user'); assert.equal(opened(f), 0);
+  f.patch(live(SITES[site])); await daemon(t, f, () => record(f)?.state === 'posted');
+  assert.equal(f.task().state, 'published'); assert.deepEqual(f.state().clicks, ['评论']); assert.equal(record(f).state, 'posted');
+});
+
+test('守护进程：停下过的、点过的都不再试', async (t) => {
+  for (const watch of [{ mine: false }, { after: 'none' }]) {
+    const f = now(t, 'TikTok 英文', watch); f.run();
     const before = [opened(f), sent(f)]; f.patch({ watch: {} });
-    await daemon(t, f, swept(f)); assert.ok(swept(f)(), '巡检跑完了一轮'); assert.deepEqual([opened(f), sent(f)], before);
+    await daemon(t, f, swept(f)); assert.deepEqual([opened(f), sent(f)], before);
   }
 });
