@@ -74,7 +74,10 @@ export const TT_TITLE = `(e=>e.innerText.trim().split('\\n')[0].trim())`;
 // 提交按钮：data-e2e 和几个「点不了」的标记在真实页面上读过（2026-12-23）；三种语言的字来自 TikTok 公开语言包的 Post / post_schedule_button
 export const TT_BUTTONS = `[...document.querySelectorAll('[data-e2e=post_video_button]')].filter(e=>e.getClientRects().length)`;
 export const TT_POST_BTN = /^(Post|发布|發佈)$/, TT_SCHEDULE_BTN = /^(Schedule|预约发布|排程)$/;
-export const TT_FORM = `(()=>{const b=${TT_BOX}; return {caption:b?b.innerText:null, done:${TT_DONE}, picker:!!document.querySelector('.scheduled-picker'), modals:${TT_MODALS}.map(${TT_TITLE}),
+// 版权、内容检查的状态。按 class 认，和界面语言无关（2026-12-23 真实页面）：每项一组 .status-result，只有当前状态那个看得见
+export const TT_CHECKS = `(()=>{const r=[...document.querySelectorAll('.status-result')].filter(e=>e.getClientRects().length), is=(e,k)=>new RegExp('status-('+k+')\\\\b').test(e.className);
+  return {busy:r.some(e=>is(e,'checking')), bad:r.filter(e=>is(e,'warn|error')).map(e=>e.innerText.replace(/\\\\s+/g,' ').trim().slice(0,120))}})()`;
+export const TT_FORM = `(()=>{const b=${TT_BOX}; return {caption:b?b.innerText:null, done:${TT_DONE}, checks:${TT_CHECKS}, picker:!!document.querySelector('.scheduled-picker'), modals:${TT_MODALS}.map(${TT_TITLE}),
   buttons:${TT_BUTTONS}.map(e=>({text:e.innerText.trim(), off:!!e.disabled||['aria-disabled','data-disabled','data-loading'].some(a=>e.getAttribute(a)==='true')}))}})()`;
 
 // 内容披露：发布素材里怎么写 → 要勾哪几项

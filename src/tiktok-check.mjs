@@ -1,17 +1,34 @@
 // TikTok 发布前查重和提交。作品列表没读到返回 null，不当成没有重复。
 import * as drv from './driver.mjs';
 import { timezone } from './timezone.mjs';
-import { ttList, ttSame, ttCheckSchedule, TT_FORM, TT_SCHEDULE, TT_MODALS, TT_TITLE, TT_BUTTONS, TT_POST_BTN, TT_SCHEDULE_BTN } from './tiktok-studio.mjs';
+import { ttList, ttSame, ttCheckSchedule, TT_FORM, TT_CHECKS, TT_SCHEDULE, TT_MODALS, TT_TITLE, TT_BUTTONS, TT_POST_BTN, TT_SCHEDULE_BTN } from './tiktok-studio.mjs';
 
 export const ttRows = (caption) => drv.withTab('https://www.tiktok.com/tiktokstudio/content', async (id) => ttSame(await ttList((e) => drv.evaluate(id, e), drv.sleep), caption), { wait: 5000 });
 
 const flat = (s) => String(s || '').replace(/[\s\u200b\ufeff]+/g, '');
 const names = (rows) => rows.map(r => `${r.state} ${r.label}`.trim()).join('；');
 
+// 内容检查没跑完就点，TikTok 会弹「Continue to post?」，里面的按钮是 Post now（2026-12-23 定时时在真实页面遇到）。
+// 那个按钮绝不点，所以先等检查跑完。页面自己写大约 10 分钟，最多等 20 分钟。连着两次没在跑才算完
+const CHECK_TRIES = 80, CHECK_GAP = 15000;
+async function ttWaitChecks(tabId) {
+  for (let i = 0, clean = 0, lost = 0; i < CHECK_TRIES; i++) {
+    if (i) await drv.sleep(CHECK_GAP);
+    const s = await drv.evaluate(tabId, TT_CHECKS).catch(() => null);
+    if (!s && ++lost === 4) return '上传页读不到';
+    if (s && s.bad.length) return `检查报了问题「${s.bad.join('」「')}」`;
+    clean = s && !s.busy ? clean + 1 : 0;
+    if (clean === 2) return '';
+  }
+  return '内容检查等了 20 分钟还没跑完';
+}
+
 // 全部核对过才点一次 Post / Schedule，再去作品列表确认。点之前先调 onClick 记下「点过了」，之后不管结果如何都不再点。
-// 立即发布在真实页面上走通过一次：先显示审核中、仅自己可见，一两分钟后变成 Everyone（2026-12-23）。定时那条路点下去之后的样子没试过
+// 立即发布在真实页面上走通过：先显示审核中、仅自己可见，一两分钟后变成 Everyone（2026-12-23）
 export async function ttSubmit(tabId, caption, scheduleIso, onClick) {
   const at = scheduleIso ? Date.parse(scheduleIso) : null, want = at ? 'Schedule' : 'Post', no = (m) => ({ ok: false, reason: `TikTok ${m}，没点` });
+  const waited = await ttWaitChecks(tabId);
+  if (waited) return no(waited);
   // 查重要另开页面，先做；表单最后读，读完马上点
   const dup = await ttRows(caption);
   if (!dup) return no('作品列表没读到，不知道有没有重复');
@@ -19,6 +36,7 @@ export async function ttSubmit(tabId, caption, scheduleIso, onClick) {
   const f = await drv.evaluate(tabId, TT_FORM).catch(() => null);
   if (!f || f.caption === null) return no('上传页不见了，或显示上传失败');
   if (!f.done) return no('视频还没传完');
+  if (f.checks.busy || f.checks.bad.length) return no('内容检查还在跑，或报了问题');
   if (flat(f.caption) !== flat(caption)) return no('文案和 publish.json 不一致');
   if (f.modals.length) return no(`页面上开着弹窗「${f.modals.join('」「')}」`);
   if (at) { const r = ttCheckSchedule(await drv.evaluate(tabId, TT_SCHEDULE), at, timezone()); if (!r.ok) return no(r.msg); }

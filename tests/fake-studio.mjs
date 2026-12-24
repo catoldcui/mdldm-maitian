@@ -101,6 +101,11 @@ function igFormDom(s, p) {
 
 const el = (o = {}) => ({ innerText: '', attrs: {}, getClientRects: () => [1], getAttribute(k) { return this.attrs[k] ?? null; }, hasAttribute(k) { return k in this.attrs; }, closest: () => null, querySelector: () => null, querySelectorAll: () => [], ...o });
 const press = (label) => { update(s => { s.clicks.push(label); if (s.listAfterClick !== undefined) s.list = s.listAfterClick; if (s.modalAfterClick) for (const p of Object.values(s.pages)) p.modals = [s.modalAfterClick]; }); if (load().clickThrows) throw new Error('页面断开'); };
+// TikTok 的检查状态：form.checking 是还要读几次才跑完；form.checkResult 是跑完后的样子
+const checks = (p) => {
+  if (p.checking) update(s => { s.pages[TABS.tiktok].checking--; });
+  return [el({ className: `status-result status-${p.checking ? 'checking' : p.checkResult || 'success'}`, innerText: p.checkResult === 'warn' && !p.checking ? 'Content may be restricted.' : '' })];
+};
 function dom(p) {
   const buttons = p.buttons.map(b => el({ innerText: b.text, attrs: { 'aria-disabled': String(!!b.off), 'data-disabled': String(!!b.off) }, click: () => press(b.text) }));
   const modals = p.modals.map(t => el({ innerText: `${t}\nCancel\nPost now`, querySelectorAll: () => [el({ innerText: 'Post now', click: () => press('Post now') })] }));
@@ -116,7 +121,8 @@ function dom(p) {
   const all = (s) => s.includes('#done-button') || s.includes('post_video_button') ? buttons
     : s === 'ytcp-visibility-scheduler *' ? [{ childElementCount: 0, textContent: p.label }]
     : s.startsWith('ytcp-dialog') ? [el(), ...modals]                                   // 真实页面上常年挂着一个空的 ytcp-dialog
-    : s.startsWith('.TUXModal') ? modals : (() => { throw new Error(`假页面不认识 ${s}`); })();
+    : s.startsWith('.TUXModal') ? modals
+    : s === '.status-result' ? checks(p) : (() => { throw new Error(`假页面不认识 ${s}`); })();
   return { document: { querySelector: (s) => ({ ...yt, ...tt })[s] || null, querySelectorAll: all, body: { innerText: '' } }, Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: 'America/Los_Angeles' }) }) } };
 }
 export async function evaluate(id, expr) {

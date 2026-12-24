@@ -74,6 +74,17 @@ test('TikTok 点完显示审核中：算发出去了，记成已定时等它更�
   assert.equal(f.task().state, 'awaiting_user'); assert.match(f.task().detail, /没确认上/); assert.equal(f.state().clicks.length, 1);
 });
 
+test('TikTok 内容检查还在跑：等它跑完才点；超时、报问题都不点，之后还能提交', (t) => {
+  let f = setup(t, 'TikTok 英文', { form: { checking: 6 } }); f.run();
+  assert.deepEqual(f.state().clicks, ['Schedule']); assert.equal(f.task().state, 'scheduled'); assert.equal(f.state().pages[2].checking, 0);
+  f = setup(t, 'TikTok 英文', { form: { checking: 1000 } }); f.run();
+  assert.deepEqual(f.state().clicks, []); assert.equal(f.task().state, 'awaiting_user'); assert.match(f.task().detail, /20 分钟还没跑完，没点/);
+  f.patch({ pages: { 2: { ...f.state().pages[2], checking: 0 } } }); const r = f.hub('submit', 'ep', f.id); assert.equal(r.code, 0, r.out);
+  assert.deepEqual(f.state().clicks, ['Schedule']); assert.equal(f.task().state, 'scheduled');
+  f = setup(t, 'TikTok 英文', { form: { checkResult: 'warn' } }); f.run();
+  assert.deepEqual(f.state().clicks, []); assert.match(f.task().detail, /检查报了问题「Content may be restricted\.」，没点/);
+});
+
 for (const site of EN) test(`${site} · 要立即发，点完列表里却是定时：停下，不当成发好了`, (t) => {
   const f = setup(t, site, { timed: false, extra: { listAfterClick: SITES[site].timed } }); f.run();
   assert.deepEqual(f.state().clicks, [SITES[site].now]); assert.equal(f.task().state, 'awaiting_user'); assert.match(f.task().detail, /没确认上/);
