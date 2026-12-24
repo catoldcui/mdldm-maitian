@@ -104,7 +104,7 @@ export function ytCheckSchedule(s, at, timezone, now) {
 
 // ---------- 上传框：适配器填写和中控提交共用 ----------
 // 上传对话框被关掉时（第 4 期 2026-11-13），对话框里的进度条没了，改看右下角的上传进度浮窗，否则会一直等 4 小时
-export const YT_DONE = `(()=>{const p=document.querySelector('ytcp-video-upload-progress'); const t=(p&&p.offsetParent?p.innerText:'')||((document.querySelector('ytcp-multi-progress-monitor')||{}).innerText||''); return /上传完毕|Upload complete|处理|Processing|检查完毕|Checks complete/.test(t) && !/正在上传|Uploading/.test(t)})()`;
+export const YT_DONE = `(()=>{const p=document.querySelector('ytcp-video-upload-progress'); const t=(p&&p.offsetParent?p.innerText:'')||((document.querySelector('ytcp-multi-progress-monitor')||{}).innerText||''); return /上传完毕|Upload complete|处理|[Pp]rocessing|检查完毕|Checks complete/.test(t) && !/正在上传|Uploading/.test(t)})()`;
 // 上传框之外开着的弹窗，取第一行字。Studio 常年挂着一个空的 ytcp-dialog，不算
 export const YT_MODALS = `[...new Set([...document.querySelectorAll('ytcp-dialog, tp-yt-paper-dialog')].filter(e=>e.getClientRects().length&&!e.closest('ytcp-uploads-dialog')).map(e=>e.innerText.trim().split('\\n')[0].trim()).filter(Boolean))]`;
 // 提交前一次读全。到了「公开范围」这一步，标题输入框已经不在页面里，标题要从框头和右侧预览读（2026-12-23 真实页面）

@@ -11,7 +11,7 @@ process.env.MAITIAN_CONFIG = path.join(dir, 'config.json');
 process.env.MAITIAN_DB = path.join(dir, 'hub.db');
 fs.writeFileSync(process.env.MAITIAN_CONFIG, JSON.stringify({ name: '测试', rootPath: dir, timezone: 'America/Los_Angeles', batches: [], auto: [], manual: ['youtube'] }));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-const { ytState, ytList, ytSame, ytCheckSchedule, YT_LIST, YT_SCHEDULE, YT_TABS, YT_SCHEDULE_BTN, YT_PUBLISH_BTN } = await import('../src/youtube-studio.mjs');
+const { ytState, ytList, ytSame, ytCheckSchedule, YT_DONE, YT_LIST, YT_SCHEDULE, YT_TABS, YT_SCHEDULE_BTN, YT_PUBLISH_BTN } = await import('../src/youtube-studio.mjs');
 
 const LA = 'America/Los_Angeles', BJ = 'Asia/Shanghai', noSleep = async () => {};
 const row = (id, title, vis, date, extra = {}) => ({ id, title, vis, date, ...extra });
@@ -63,6 +63,12 @@ test('一页放不下：翻到最后一页；翻不过去返回 null', async () 
   const v = (n) => row(`id${n}`, `T${n}`, 'Scheduled', 'Dec 25, 2026\nScheduled'), tabs = { upload: [v(0)], short: [v(1), v(2)] }, more = { short: [[v(3)], [v(4)]] };
   assert.deepEqual((await ytList(studio(tabs, { more }).run, noSleep)).map(r => r.id), ['id0', 'id1', 'id2', 'id3', 'id4']);
   assert.equal(await ytList(studio(tabs, { more, stuck: true }).run, noSleep, { tries: 3 }), null);
+});
+
+test('传完没有：处理慢时页面写的是小写 processing，也算传完', () => {
+  const done = (innerText) => vm.runInContext(YT_DONE, vm.createContext({ document: { querySelector: (s) => (s === 'ytcp-video-upload-progress' ? { offsetParent: {}, innerText } : null) } }));
+  for (const t of ['Video processing is taking longer than expected. Please wait.', 'Processing up to HD ... 3 minutes left', 'Checks complete. No issues found.', '上传完毕']) assert.equal(done(t), true, t);
+  for (const t of ['Uploading 40% ... processing will begin shortly', 'Uploading 40%', '正在上传 40%', '']) assert.equal(done(t), false, t);
 });
 
 test('任何一个标签页没读到都返回 null，不当成没有重复', async () => {
