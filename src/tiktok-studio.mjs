@@ -40,11 +40,35 @@ export function ttSame(list, caption, now = Date.now()) {
   });
 }
 
+// 列表是虚拟滚动的，只渲染看得见的那几行：定时的一多，早定的就不在第一屏（2026-12-23 真实页面）。往下挪半屏多一点，挪动了返回 true
+export const TT_SCROLL = `(()=>{let moved=false; for(const b of [document.scrollingElement, ...document.querySelectorAll('div')]) {
+  if(!b || b.scrollHeight<=b.clientHeight+50 || (b!==document.scrollingElement && !/(auto|scroll)/.test(getComputedStyle(b).overflowY))) continue;
+  const y=b.scrollTop; b.scrollTop=y+Math.max(200, b.clientHeight*0.6); if(b.scrollTop>y) moved=true; } return moved})()`;
+
+// 边滚边读，把整个列表拼起来。到底了再看几次（下一页是滚到底才去取的）。
+// 相邻两屏会重叠：同一个链接按单屏里出现过的最多次数算，不重复累加，也不把同屏的两条并掉
+async function ttRest(run, sleep, first) {
+  const key = (r) => r.url.replace(/\?.*$/, '') || `${r.caption}|${r.label}`, seen = new Map();
+  const add = (rows) => {
+    let grew = false;
+    for (const [k, same] of Map.groupBy(rows, key)) if (same.length > (seen.get(k)?.length || 0)) { seen.set(k, same); grew = true; }
+    return grew;
+  };
+  add(first.rows);
+  for (let i = 0, still = 0; i < 200 && still < 12; i++) {
+    const moved = await run(TT_SCROLL).catch(() => false) === true;
+    await sleep(900);
+    still = add((await run(TT_LIST).catch(() => null))?.rows || []) ? 0 : still + (moved ? 1 : 4);
+  }
+  return { ...first, rows: [...seen.values()].flat() };
+}
+
 // 打开着的作品列表页 → 列表；一直没读到返回 null。「没有作品」连续看到两次才算真的空
 export async function ttList(run, sleep, { tries = 20, gap = 2500 } = {}) {
   for (let i = 0, empties = 0; i < tries; i++) {
     const s = await run(TT_LIST).catch(() => null);
-    if (s && (s.rows.length || ++empties >= 2)) return s;
+    if (s && s.rows.length) return ttRest(run, sleep, s);
+    if (s && ++empties >= 2) return s;
     if (!s) empties = 0;
     await sleep(gap);
   }

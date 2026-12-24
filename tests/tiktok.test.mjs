@@ -25,6 +25,13 @@ test('作品列表：没读到是 null，明确写着没有作品才是空', asy
   let n = 0; assert.deepEqual(await ttList(async () => (n++, { rows: [], zone: '' }), async () => {}), { rows: [], zone: '' }); assert.equal(n, 2);
 });
 
+test('作品列表：虚拟滚动，第一屏之外的也读到，同一条不重复', async () => {
+  const row = (n) => ({ caption: `video ${n}`, url: `https://www.tiktok.com/@someone/video/${n}`, label: '' }), screens = [[row(1), row(2)], [row(2), row(3)], [row(4)]];
+  let at = 0;
+  const run = async (expr) => (expr === TT_LIST ? { zone: LA, rows: screens[at] } : at < screens.length - 1 && (at++, true));
+  assert.deepEqual((await ttList(run, async () => {})).rows.map(r => r.caption), ['video 1', 'video 2', 'video 3', 'video 4']);
+});
+
 test('作品列表：状态、链接、数字；同文案两条都返回', () => {
   const cap = 'Tie a bowline in 20 seconds #knots #howto';
   const l = listOf([
