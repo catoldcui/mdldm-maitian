@@ -12,7 +12,7 @@ const dir = mkdtempSync(path.join(os.tmpdir(), 'maitian-background-test-'));
 writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ chromePort: 22444, chromeProfile: path.join(dir, 'profile') }));
 process.env.MAITIAN_CONFIG = path.join(dir, 'config.json');
 
-let running = true;
+let running = true, closing = null;
 const launched = [], cdp = [];
 const fakeSpawn = (cmd, argv) => { launched.push([cmd, argv]); running = true; return Object.assign(new EventEmitter(), { unref() {} }); };
 const fakeExec = (cmd, argv) => { launched.push([cmd, argv]); return Buffer.from('123\n'); };
@@ -34,6 +34,9 @@ globalThis.WebSocket = class {
     if (method === 'Target.attachToTarget') result = { sessionId: params.targetId };
     if (method === 'Page.navigate') this.urls.set(sessionId, params.url);
     if (method === 'Target.getTargetInfo') result = { targetInfo: { url: this.urls.get(params.targetId) } };
+    if (method === 'Target.getTargets') result = { targetInfos: [...this.urls].map(([targetId, url]) => ({ targetId, url, type: 'page' })) };
+    // 正在关的页：还列在里面、也挂得上，但命令没有回音，随后只来一条「断开」
+    if (sessionId && sessionId === closing) { setTimeout(() => this.onmessage({ data: JSON.stringify({ method: 'Target.detachedFromTarget', params: { sessionId } }) }), 20); return; }
     // 登录预检里认扫码框的那句要答「不是」，其余的就绪判断都答「是」
     if (method === 'Runtime.evaluate') result = { result: { value: !params.expression.includes('扫码登录') } };
     queueMicrotask(() => this.onmessage({ data: JSON.stringify({ id, result }) }));
@@ -85,6 +88,19 @@ test('--foreground：和原来一样，直接开到前台、切标签页', async
   assert.deepEqual(calls('Target.createTarget').map(c => c.params), [{ url: PAGE, background: false }]);
   assert.equal(calls('Page.navigate').length, 0);
   assert.equal(calls('Target.activateTarget').length, 1);
+});
+
+test('认领页面时碰上正在关的页：发给它的命令马上报错，别的页照常读', async () => {
+  command('submit', 'id', 'instagram');
+  const url = 'https://example.com/closing', read = (tabId) => shim.chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', { expression: '1' });
+  await shim.chrome.tabs.create({ url, active: false }); await shim.chrome.tabs.create({ url, active: false });
+  const [stay, leave] = await shim.adoptTargets(/example\.com\/closing/);
+  closing = calls('Page.navigate').at(-1).sessionId;
+  let timer; const late = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('还在干等')), 2000); });
+  try {
+    await assert.rejects(Promise.race([read(leave), late]), /页面已经关了/);
+    assert.equal((await read(stay)).result.value, true);
+  } finally { clearTimeout(timer); closing = null; }
 });
 
 test('启动专用 Chrome：macOS 默认用 open -g 不带到前台，登录和 --foreground 照旧', async () => {

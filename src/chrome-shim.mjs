@@ -102,6 +102,8 @@ async function doConnect() {
     }
     // 「离开此网站？」等弹窗：自动点离开，不让它卡住浏览器
     if (m.method === 'Page.javascriptDialogOpening' && m.sessionId) raw('Page.handleJavaScriptDialog', { accept: true }, m.sessionId).catch(() => {});
+    // 页面关掉后，发给它的命令不会再有回音：马上报错，不等满 3 分钟。hub submit 认领页面时会碰上还没关完的查重页（2026-12-23）
+    if (m.method === 'Target.detachedFromTarget') for (const [id, w] of waiting) if (w.sessionId === m.params.sessionId) { waiting.delete(id); clearTimeout(w.timer); w.reject(new Error('页面已经关了')); }
     if (m.method === 'Target.targetDestroyed') { const t = byTarget.get(m.params.targetId); if (t) { tabs.delete(t); owners.delete(t); byTarget.delete(m.params.targetId); } }
   };
   ws.onclose = () => { ws = null; for (const w of waiting.values()) { clearTimeout(w.timer); w.reject(new Error('专用 Chrome 断开了')); } waiting.clear(); for (const id of tabs.keys()) owners.delete(id); tabs.clear(); byTarget.clear(); };
@@ -109,7 +111,7 @@ async function doConnect() {
 }
 function raw(method, params = {}, sessionId) {
   return new Promise((resolve, reject) => {
-    const id = ++seq, pending = { resolve, reject }; waiting.set(id, pending);
+    const id = ++seq, pending = { resolve, reject, sessionId }; waiting.set(id, pending);
     try { ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); }
     catch (e) { waiting.delete(id); reject(e); return; }
     pending.timer = setTimeout(() => { if (waiting.has(id)) { waiting.delete(id); reject(new Error(`${method} 超时`)); } }, 180000); pending.timer.unref();
