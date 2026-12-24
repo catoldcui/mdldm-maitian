@@ -33,6 +33,14 @@ export function xWeight(text) {
   return n;
 }
 
+// 能定到几天以后，按平台算：TikTok 的日期选择器给 30 天（有的账号只给 10 天，选不到时填写会停下写明），
+// YouTube 的日历实测能选到一年以后。其余没试过，仍是 14 天。一期发几家就取最短的那个
+const SCHEDULE_DAYS = { youtube: 365, tiktok: 30 };
+const scheduleDays = (b) => {
+  const ids = Object.entries(b.platforms || {}).filter(([, p]) => !p.skip).map(([id]) => id);
+  return ids.length ? Math.min(...ids.map((id) => SCHEDULE_DAYS[id] || 14)) : 14;
+};
+
 // 返回 { errors: [], warnings: [] }；files 是工程目录里存在的相对路径集合（由调用方提供）
 export function validate(b, files = null) {
   const errors = [], warnings = [];
@@ -45,7 +53,10 @@ export function validate(b, files = null) {
     const t = Date.parse(b.schedule), now = Date.now();
     if (isNaN(t)) errors.push(`定时发布时间看不懂：${b.schedule}（要写成 2026-11-05 18:00，或带时区的 2026-11-05T18:00:00-08:00）`);
     else if (t < now + 2 * 3600e3) errors.push(`定时发布要晚于现在 2 小时以上：${b.schedule}`);
-    else if (t > now + 14 * 86400e3) errors.push(`定时发布最多 14 天以内：${b.schedule}`);
+    else {
+      const days = scheduleDays(b);
+      if (t > now + days * 86400e3) errors.push(`定时发布最多 ${days} 天以内：${b.schedule}`);
+    }
   }
 
   // 写成 "no"、0 这类值中控会当成不发布，但多半是写错了，先说出来

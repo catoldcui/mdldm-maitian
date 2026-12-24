@@ -268,6 +268,15 @@ test('适配器里没有点 Post 的代码', async () => {
 });
 
 // ---------- 校验 ----------
+test('定时能定多远按平台算：TikTok 30 天，YouTube 365 天，其余 14 天；发几家取最短的', () => {
+  const late = (days, platforms) => validate({ version: 1, video: 'a.mp4', schedule: new Date(Math.floor((Date.now() + days * 86400e3) / 36e5) * 36e5).toISOString(), platforms }).errors.filter(e => /天以内/.test(e)).map(e => +e.match(/最多 (\d+) 天/)[1]);
+  const p = { covers: [] };
+  assert.deepEqual(late(29, { tiktok: p }), []); assert.deepEqual(late(31, { tiktok: p }), [30]);
+  assert.deepEqual(late(364, { youtube: p }), []); assert.deepEqual(late(366, { youtube: p }), [365]);
+  assert.deepEqual(late(31, { youtube: p, tiktok: p }), [30]); assert.deepEqual(late(31, { youtube: p, tiktok: { ...p, skip: '发过了' } }), []);
+  assert.deepEqual(late(15, { youtube: p, instagram: p }), [14]); assert.deepEqual(late(13, { instagram: p }), []); assert.deepEqual(late(15, { x: p }), [14]);
+});
+
 test('校验：没有封面能过；字数、话题数、分钟、天数', () => {
   const at = (d, m = 0) => new Date(Math.floor((Date.now() + d * 86400e3) / 36e5) * 36e5 + m * 60000).toISOString();
   const V = (tiktok, o = {}) => validate({ version: 1, video: 'a.mp4', covers: {}, platforms: { tiktok: { covers: [], ...tiktok } }, ...o });
