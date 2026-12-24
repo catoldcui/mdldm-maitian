@@ -41,7 +41,12 @@ export const YT_LIST = `(()=>{
     vis:cell(r,'visibility'), date:cell(r,'date'), views:cell(r,'views'), comments:cell(r,'comments'), likes:cell(r,'likes')}))};
 })()`;
 
-// 读两个标签页的全部行。任何一页没读到就返回 null：没读到不等于没有重复。
+// 一页只有 30 条，定时的一多，后面的就在第二页（2026-12-23 真实页面）。点了「下一页」返回 true，没有下一页返回 false
+export const YT_NEXT = `(()=>{const b=[...document.querySelectorAll('#navigate-after')].find(${VISIBLE});
+  if(!b||b.hasAttribute('disabled')||b.getAttribute('aria-disabled')==='true') return false; b.click(); return true})()`;
+const pageKey = (s) => s.rows.map(r => r.id || r.title).join();
+
+// 读两个标签页的全部行，每个标签页翻到最后一页。任何一页没读到就返回 null：没读到不等于没有重复。
 // run(expr) 在页面里执行表达式，sleep(ms) 等待；页面要已经在 studio.youtube.com 上
 export async function ytList(run, sleep, { tries = 24, gap = 2500 } = {}) {
   let base = null;
@@ -62,6 +67,20 @@ export async function ytList(run, sleep, { tries = 24, gap = 2500 } = {}) {
     if (!got) return null;
     if (got.where && got.where !== tab) continue;   // 频道没有这个标签页，被带回了别的标签页
     out.push(...got.rows);
+    for (let page = 1; ; page++) {
+      const more = await run(YT_NEXT).catch(() => null);
+      if (more === null) return null;
+      if (more !== true) break;
+      // 表格原地换行，等到和上一页不一样才算翻过去了
+      const last = pageKey(got); got = null;
+      for (let i = 0; i < tries && !got; i++) {
+        await sleep(gap);
+        const s = await run(YT_LIST).catch(() => null);
+        if (s && s.rows.length && pageKey(s) !== last) got = s;
+      }
+      if (!got || page >= 100) return null;
+      out.push(...got.rows);
+    }
   }
   return out;
 }

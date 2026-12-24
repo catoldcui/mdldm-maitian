@@ -17,15 +17,17 @@ const LA = 'America/Los_Angeles', BJ = 'Asia/Shanghai', noSleep = async () => {}
 const row = (id, title, vis, date, extra = {}) => ({ id, title, vis, date, ...extra });
 
 // 一个只实现了用到的那几个选择器的假 Studio。tabs：{ upload: 行数组 | 'loading' | 'redirect', short: … }
-function studio(tabs, { channel = 'UC_TEST' } = {}) {
+// more：{ short: [第二页, 第三页…] }，翻页按钮点一下换一页；stuck 时点了也不换
+function studio(tabs, { channel = 'UC_TEST', more = {}, stuck = false } = {}) {
   const el = (text, extra = {}) => ({ innerText: text, getClientRects: () => [1], ...extra });
-  const state = { tab: '', visits: [], window: {} };
+  const state = { tab: '', page: 0, visits: [], window: {} };
   const location = { get pathname() { return state.tab ? `/channel/${channel}/videos/${state.tab}` : `/channel/${channel}`; }, get href() { return `https://studio.youtube.com${this.pathname}`; },
-    set href(u) { const t = u.split('/videos/')[1]; state.visits.push(t); state.tab = tabs[t] === 'redirect' ? 'upload' : t; for (const k of Object.keys(ctx.window)) delete ctx.window[k]; } };
+    set href(u) { const t = u.split('/videos/')[1]; state.visits.push(t); state.tab = tabs[t] === 'redirect' ? 'upload' : t; state.page = 0; for (const k of Object.keys(ctx.window)) delete ctx.window[k]; } };
   const document = { querySelectorAll(sel) {
-    const cur = tabs[state.tab];
+    const pages = [tabs[state.tab], ...(more[state.tab] || [])], cur = pages[state.page];
     if (!state.tab || cur === 'loading') return [];
     if (sel === '.no-content') return cur.length ? [] : [el('No content available')];
+    if (sel === '#navigate-after') { const last = state.page >= pages.length - 1; return [el('', { hasAttribute: (k) => last && k === 'disabled', getAttribute: () => null, click: () => { if (!stuck) state.page++; } })]; }
     if (sel === 'ytcp-video-row') return cur.map(r => ({ querySelector(s) {
       if (s === '#video-title') return el(r.title);
       if (s === 'a[href*="/video/"]') return r.id ? { href: `https://studio.youtube.com/video/${r.id}/edit` } : null;
@@ -55,6 +57,12 @@ test('Shorts 在单独的标签页：两个标签页都读', async () => {
   const rows = await ytList(s.run, noSleep);
   assert.deepEqual(s.state.visits, YT_TABS);
   assert.deepEqual(rows, [{ title: 'My Short', id: 'abc_123-XYZ', vis: 'Public', date: 'Dec 20, 2026 Published', views: '1,234', comments: '5', likes: '' }]);
+});
+
+test('一页放不下：翻到最后一页；翻不过去返回 null', async () => {
+  const v = (n) => row(`id${n}`, `T${n}`, 'Scheduled', 'Dec 25, 2026\nScheduled'), tabs = { upload: [v(0)], short: [v(1), v(2)] }, more = { short: [[v(3)], [v(4)]] };
+  assert.deepEqual((await ytList(studio(tabs, { more }).run, noSleep)).map(r => r.id), ['id0', 'id1', 'id2', 'id3', 'id4']);
+  assert.equal(await ytList(studio(tabs, { more, stuck: true }).run, noSleep, { tries: 3 }), null);
 });
 
 test('任何一个标签页没读到都返回 null，不当成没有重复', async () => {
