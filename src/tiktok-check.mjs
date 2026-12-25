@@ -53,7 +53,7 @@ export async function ttSubmit(tabId, caption, scheduleIso, onClick, log) {
   for (let i = 0; i < 7; i++) {   // 列表刷新可能慢：最多看 3 分钟左右
     await drv.sleep(i ? 30000 : 8000);
     await passkey(tabId, log);
-    asks = awaitdrv.evaluate(tabId, `${TT_MODALS}.map(${TT_TITLE})`).catch(() => []);   // 发完页面会跳走，读不到很正常
+    asks = await drv.evaluate(tabId, `${TT_MODALS}.map(${TT_TITLE})`).catch(() => []);   // 发完页面会跳走，读不到很正常
     rows = await ttRows(caption, log).catch(() => null);
     if (rows && rows.length) break;
   }
