@@ -2,6 +2,7 @@
 import { evaluate, withTab, sleep } from './driver.mjs';
 import { num, TH_FOLLOWERS } from './metrics.mjs';
 import { db } from './db.mjs';
+import { ttNoPasskey } from './tiktok-passkey.mjs';
 import { config } from './feishu.mjs';
 import { SITE } from './site.mjs';
 
@@ -142,7 +143,7 @@ export const followerCollectors = {
   },
   // TikTok Studio 首页：「Followers\n123」
   async tiktok() {
-    const text = await withTab('https://www.tiktok.com/tiktokstudio', async (t) => { for (let i = 0; i < 8; i++) { await sleep(2500); const s = await evaluate(t, TT_FANS).catch(() => ''); if (s) return s; } return ''; }, { wait: 5000 });
+    const text = await withTab('https://www.tiktok.com/tiktokstudio', async (t) => { await ttNoPasskey((e) => evaluate(t, e), sleep); for (let i = 0; i < 8; i++) { await sleep(2500); const s = await evaluate(t, TT_FANS).catch(() => ''); if (s) return s; } return ''; }, { wait: 5000 });
     const total = num(((text || '').match(/(?:Followers|粉丝|粉絲)\s*\n?\s*([\d,.]+\s*[万萬KM]?)/) || [])[1]);
     return total != null && { total, history: [] };
   },

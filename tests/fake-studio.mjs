@@ -45,7 +45,7 @@ function sendComment() {
 }
 function watchDom(yt) {
   const w = watching(load()), many = (n, o) => Array.from({ length: n }, () => el(o)), open = w.expanded && !w.off, total = w.count === undefined ? w.comments.length : w.count;
-  const handle = (c) => (c.me ? '/@me' : '/@other'), box = many(open ? w.boxes : 0, { innerText: w.box }), dialogs = w.dialogs.map(t => el({ innerText: t.text || t, querySelector: (s) => t.e2e && s === `[data-e2e="${t.e2e}"]` ? el() : null }));   // 弹窗写成字，或 { e2e, text }：里面有带这个标记的内容
+  const handle = (c) => (c.me ? '/@me' : '/@other'), box = many(open ? w.boxes : 0, { innerText: w.box }), dialogs = w.dialogs.map(t => el({ innerText: t.text || t, querySelector: (s) => t.e2e && s === `[data-e2e="${t.e2e}"]` ? el() : null, querySelectorAll: () => (t.buttons || []).map(b => el({ innerText: b, click: () => update(x => { x.clicks.push(b); x.watch.dialogs = x.watch.dialogs.filter(d => d.text !== t.text); }) })) }));   // 弹窗写成字，或 { e2e, text, buttons }
   const send = many(open ? w.sends : 0, { attrs: w.sendOff || !w.box ? { disabled: '' } : {}, click: sendComment }), expand = () => setWatch({ expanded: true }), vid = w.vid ?? (yt ? 'abc' : '7100');
   const ytA = (c) => c.link ? [{ href: `https://www.youtube.com/redirect?event=comments&q=${encodeURIComponent(c.link)}` }] : [];
   const tips = { '[role=alert]': (w.clicked ? w.tips : []).map(t => el({ innerText: t })) };   // 点完发送才冒出来的提示
@@ -122,6 +122,7 @@ function dom(p) {
     : s === 'ytcp-visibility-scheduler *' ? [{ childElementCount: 0, textContent: p.label }]
     : s.startsWith('ytcp-dialog') ? [el(), ...modals]                                   // 真实页面上常年挂着一个空的 ytcp-dialog
     : s.startsWith('.TUXModal') ? modals
+    : s.startsWith('[role=dialog]') ? (p.passkey ? [el({ innerText: `Create a passkey for an easier login\nUse your fingerprint or face\n${p.passkey.join('\n')}`, querySelectorAll: () => p.passkey.map(b => el({ innerText: b, click: () => update(x => { x.clicks.push(b); delete x.pages[TABS.tiktok].passkey; }) })) })] : [])
     : s === '.status-result' ? checks(p) : (() => { throw new Error(`假页面不认识 ${s}`); })();
   return { document: { querySelector: (s) => ({ ...yt, ...tt })[s] || null, querySelectorAll: all, body: { innerText: '' } }, Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: 'America/Los_Angeles' }) }) } };
 }

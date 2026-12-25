@@ -111,7 +111,7 @@ async function comment(ep, pj, id, { again = false } = {}) {
     if (!key) return t.url ? `视频链接「${t.url}」认不出是哪条视频，不发评论` : '还没拿到视频链接，不发评论';
     if (old && (old.state === 'posted' || !again)) return `${COMMENT_CN[old.state]}（${old.detail}）`;
     const p = pj.platforms[id];
-    r = await postComment(id, { url: t.url, title: id === 'youtube' ? p.title : p.caption, ...c }, { clicked: old?.state === 'clicked', onClick: () => save('clicked', '点了发送，还没来得及确认') });
+    r = await postComment(id, { url: t.url, title: id === 'youtube' ? p.title : p.caption, ...c }, { clicked: old?.state === 'clicked', onClick: () => save('clicked', '点了发送，还没来得及确认'), log: (m) => log(ep.id, id, 'passkey', m) });
   } catch (e) {
     if (!key) return `没发评论：${e.message}`;
     r = commentRecord(t)?.state === 'clicked' ? { state: 'clicked', detail: `点过发送，之后出错：${e.message}` } : { state: 'stopped', detail: e.message };
@@ -204,7 +204,7 @@ async function after(ep, pj, id, res, { asked = false } = {}) {
     }
     if (getMeta(clickedKey(ep, id))) { holdClicked(ep, id); return; }
     const onClick = () => { setMeta(clickedKey(ep, id), Date.now()); log(ep.id, id, 'click-publish', `tab ${res.tabId}`); };
-    const r = id === 'x' ? await xSubmit(res.tabId, p.text, pj.schedule) : id === 'instagram' ? await igSubmit(res.tabId, p.caption, pj.schedule, onClick) : id === 'threads' ? await threadsSubmit(res.tabId, p.text, pj.schedule) : id === 'tiktok' ? await ttSubmit(res.tabId, p.caption, pj.schedule, onClick) : await ytSubmit(res.tabId, p.title, pj.schedule, onClick);
+    const r = id === 'x' ? await xSubmit(res.tabId, p.text, pj.schedule) : id === 'instagram' ? await igSubmit(res.tabId, p.caption, pj.schedule, onClick) : id === 'threads' ? await threadsSubmit(res.tabId, p.text, pj.schedule) : id === 'tiktok' ? await ttSubmit(res.tabId, p.caption, pj.schedule, onClick, (m) => log(ep.id, id, 'passkey', m)) : await ytSubmit(res.tabId, p.title, pj.schedule, onClick);
     log(ep.id, id, 'submit', JSON.stringify(r));
     if (r.ok) { setTask(ep.id, id, r.state, r.detail || '', { url: r.url || undefined }); setMeta(clickedKey(ep, id), ''); if (r.state === 'published') await comment(ep, pj, id); }
     else { setTask(ep.id, id, 'awaiting_user', r.reason); await notify(`⚠️ ${ep.name}\n${NAMES[id]} 没能自动提交：${r.reason}`); }

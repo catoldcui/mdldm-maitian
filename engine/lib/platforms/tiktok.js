@@ -1,6 +1,7 @@
 import { evaluate, setFiles, sleep, waitFor, insertText, pressKey, click, fire, send } from '../cdp.js';
 import { wallTime, parseDate } from '../../../src/when.mjs';
 import { TT_SCHEDULE, TT_BOX, TT_STATUS, TT_DONE, TT_MODALS, TT_TITLE, ttZone, ttCheckSchedule, ttList, ttSame } from '../../../src/tiktok-studio.mjs';
+import { ttNoPasskey } from '../../../src/tiktok-passkey.mjs';
 
 // TikTok Studio 网页上传：选视频 → 文案 →（定时）→（内容披露）→ 停下。点 Post / Schedule 是中控的事（src/tiktok-check.mjs 的 ttSubmit），这里没有点发布的代码。
 // data-e2e 和 class 来自 TikTok 公开的前端脚本（2026-12-22）。
@@ -20,6 +21,7 @@ const MODALS = TT_MODALS, TITLE = TT_TITLE;
 // 可见弹窗只有一个、标题整句相等、同意按钮只有一个，三条都满足才给出按钮
 const ALLOW = `(()=>{const d=${MODALS}, want=d.length===1&&${JSON.stringify(CONSENT)}[${TITLE}(d[0])], b=want?[...d[0].querySelectorAll('button, [role=button]')].filter(e=>e.getClientRects().length&&e.innerText.trim()===want):[]; return b.length===1?b[0]:null})()`;
 const flat = (s) => String(s || '').replace(/[\s\u200b\ufeff]+/g, '');
+const passkey = (T, log) => ttNoPasskey((e) => evaluate(T, e), sleep, log);
 
 async function key(T, k, code, extra = {}) {
   const base = { key: k, code: k, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
@@ -137,7 +139,9 @@ async function schedule(ctx) {
   if (await evaluate(T, `${RADIO}.disabled`)) { ctx.fail(`定时选项点不了（可见范围是仅自己可见时不能定时），${manual}`); return; }
   await evaluate(T, `(${RADIO}.click(), 1)`);
   // 面板和弹窗一起等。同意的说明只点一次，点完面板没出来就停下，不再点
-  let allowed = '', open = await waitFor(T, `${PANEL}?'panel':${ALLOW}?'ask':''`, 6000, 300);
+  const wait = () => waitFor(T, `${PANEL}?'panel':${ALLOW}?'ask':''`, 6000, 300);
+  let allowed = '', open = await wait();
+  if (!open && await passkey(T, ctx.log)) open = await wait();   // 通行密钥弹窗正好这时冒出来，会让上面认不出同意说明
   if (open === 'ask') {
     allowed = await evaluate(T, `(()=>{const b=${ALLOW}, t=b?b.innerText.trim():''; if(b) b.click(); return t})()`);
     if (allowed) ctx.log(`第一次用定时：已替你点了 ${allowed}，定时的视频会先存到 TikTok`);
@@ -202,9 +206,11 @@ export default {
     ctx.log('视频开始上传');
     if (!await waitFor(T, `!!${BOX}`, 60000)) throw new Error('选了视频之后没有出现文案框');
     await sleep(2500);   // 等 TikTok 把文件名填进文案框，再清空
+    await passkey(T, ctx.log);
     await caption(ctx);
     ctx.note('封面用 TikTok 自动截的画面；要换请在页面上点 Edit cover');
-    if (ctx.scheduleAt) await schedule(ctx);
+    if (ctx.scheduleAt) { await passkey(T, ctx.log); await schedule(ctx); }
+    await passkey(T, ctx.log);
     await disclose(ctx);
     ctx.note('可见范围保持页面默认');
   },
@@ -213,6 +219,7 @@ export default {
   progress: `(()=>{const m=((${STATUS}||{}).innerText||'').match(/(\\d+(?:\\.\\d+)?)\\s*%/);return m?'上传中 '+Math.round(m[1])+'%':''})()`,
   // 传完再核对一遍：上传过程中页面可能重置过表单
   async afterUpload(ctx) {
+    await passkey(ctx.tabId, ctx.log);
     await captionOk(ctx);
     if (ctx.scheduled) await scheduleOk(ctx, true);   // 前面没设成的已经报过原因，不再用「没设」盖掉它
   },
@@ -222,6 +229,7 @@ export default {
     url: 'https://www.tiktok.com/tiktokstudio/content',
     ready: `document.readyState==='complete' && /tiktokstudio\\/content/.test(location.href)`,
     async collect(T, p) {
+      await passkey(T);
       const same = ttSame(await ttList((e) => evaluate(T, e), sleep), p.caption), r = same && same[0];
       if (!r) return null;
       const time = r.at ? new Date(r.at).toISOString() : '', note = [r.privacy && `可见范围 ${r.privacy}`, same.length > 1 && `有 ${same.length} 条同文案的作品，取的是最上面那条`].filter(Boolean).join('；');

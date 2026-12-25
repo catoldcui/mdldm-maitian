@@ -4,6 +4,7 @@ import { DOUYIN_CARD } from './account-douyin.mjs';
 import { SITE } from './site.mjs';
 import { ytList, ytSame } from './youtube-studio.mjs';
 import { ttList, ttSame } from './tiktok-studio.mjs';
+import { ttNoPasskey } from './tiktok-passkey.mjs';
 
 const J = JSON.stringify;
 // "1.2万" "578.3 萬" "6,017" "5.3K" → 数字
@@ -191,7 +192,7 @@ export const collectors = {
   // TikTok Studio 作品列表：有链接按视频 ID 认，没有才按文案。列表里没有收藏和转发
   async tiktok({ url, p }) {
     const id = idOf(url, /\/video\/(\d+)/);
-    const list = await withTab('https://www.tiktok.com/tiktokstudio/content', (t) => ttList((e) => evaluate(t, e), sleep), { wait: 5000 });
+    const list = await withTab('https://www.tiktok.com/tiktokstudio/content', async (t) => { await ttNoPasskey((e) => evaluate(t, e), sleep); return ttList((e) => evaluate(t, e), sleep); }, { wait: 5000 });
     const r = list && ((id && list.rows.find(x => x.url.includes(`/video/${id}`))) || ttSame(list, p.caption)[0]);
     return r && { views: num(r.views), comments: num(r.comments), likes: num(r.likes) };
   },

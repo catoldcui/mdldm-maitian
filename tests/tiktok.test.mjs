@@ -116,7 +116,8 @@ function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = tr
   const disc = el({ hasAttribute: () => true, nextElementSibling: about, querySelectorAll: (s) => s.includes('.switch') ? [sw] : [] });
   const sched = el({ querySelectorAll: (s) => kind.startsWith('new') ? { '.schedule-picker': [pDate, pTime], '.timezone-select': [el()], '.timezone-select input': label ? [el({ value: label })] : [] }[s] || [] : s === 'input' ? [timeOld, dateOld] : [] });
   // 弹窗结构照 2026-12-23 真实页面记下的：第一行是标题，底下两个 <button>。点哪个都会关掉，点了什么记在 pressed 里
-  const dialog = ([title, ...buttons]) => { const b = buttons.map(t => el({ innerText: t, onclick() { pressed.push(t); shown = []; picker = opens && !/Cancel|取消/.test(t); } })); return el({ innerText: `${title}\nWhen you schedule a video…\n${buttons.join('\n')}`, querySelectorAll: () => b }); };
+  // 通行密钥的推广窗口点哪个都只关它自己，不影响定时面板
+  const dialog = ([title, ...buttons]) => { let me; const b = buttons.map(t => el({ innerText: t, onclick() { pressed.push(t); if (/passkey/.test(title)) { shown = shown.filter(d => d !== me); return; } shown = []; picker = opens && !/Cancel|取消/.test(t); } })); return (me = el({ innerText: `${title}\nWhen you schedule a video…\n${buttons.join('\n')}`, querySelectorAll: () => b })); };
   const tip = el({ innerText: 'New editing features added\nGot it' });
   // 联想列表：第一项总是别的话题（按回车会选中它）；点一项，编辑器把打了一半的话题换成它，后面补一个空格
   const typing = () => popup && (st.caption.match(/#[^\s#]+$/) || [''])[0];
@@ -128,6 +129,7 @@ function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = tr
     if (s === '.calendar-wrapper') return open === 'date' ? [panel] : [];
     if (s.includes('timepicker-left')) return open === 'time' ? hours.opts : [];
     if (s.includes('timepicker-right')) return open === 'time' ? mins.opts : [];
+    if (s === '[role=dialog], [role=alertdialog]') return shown;
     if (s.endsWith('[role=dialog]')) return s.split(', ').includes('[role=dialog]') ? [tip, ...shown] : shown;   // 只写 [role=dialog] 会连新功能提示气泡一起数进来
     throw new Error(`假页面不认识 ${s}`);
   };
@@ -135,7 +137,7 @@ function fakePage({ kind = 'new', zone = LA, label = '', modals = [], opens = tr
   const byId = (id) => pops[id] ? { r1: datePop, r2: timePop }[id] : null;
   const ctx = vm.createContext({ Number, NaN, window: {}, MouseEvent: class { constructor(type) { this.type = type; } }, Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: zone }) }) }, document: { querySelector: one, querySelectorAll: all, getElementById: byId } });
   let all_ = false, typedAt = -1e9, before = '';
-  return { ctx, st, post, pressed, get posted() { return posted; },
+  return { ctx, st, post, pressed, get posted() { return posted; }, show(d) { shown = [dialog(d)]; },
     upload(f) { st.files = f; st.caption = 'final_export_v3'; },
     // 两段打得太紧，编辑器会丢掉前一段（真实页面上见过）
     type(t) { const old = Date.now() - typedAt < 200 ? before : st.caption; typedAt = Date.now(); before = old; st.caption = all_ ? t : old + t; all_ = false; popup = /[#@]\S*$/.test(st.caption); },
@@ -223,6 +225,21 @@ for (const [name, modals] of [
   page = fakePage({ modals }); const r = await fill({ caption: CAP }, AT); await tiktok.afterUpload(r.ctx);
   assert.deepEqual(page.pressed, []); assert.equal(page.posted, 0);
   assert.equal(r.fail.length, 1); assert.ok(r.fail[0].startsWith(`TikTok 弹出了要你同意的说明「${modals.map(m => m[0]).join('」「')}」，请自己看完再决定`), r.fail[0]);
+});
+
+const PASSKEY = 'Create a passkey for an easier login';
+test('通行密钥窗口一开始就开着：点取消再填，日志记一行', async () => {
+  page = fakePage(); page.show([PASSKEY, 'Create passkey', 'Cancel']); const r = await fill({ caption: CAP }, AT); await tiktok.afterUpload(r.ctx);
+  assert.deepEqual(r.fail, []); assert.deepEqual(page.pressed, ['Cancel']); assert.equal(page.posted, 0);
+  assert.ok(r.log.includes('TikTok 弹出通行密钥的推广窗口，已点「Cancel」关掉'));
+});
+test('点定时的时候通行密钥窗口和同意说明一起出来：先关它，再点一次同意', async () => {
+  page = fakePage({ modals: [[PASSKEY, 'Create passkey', 'Not now'], [ASK, 'Cancel', 'Allow']] }); const r = await fill({ caption: CAP }, AT); await tiktok.afterUpload(r.ctx);
+  assert.deepEqual(r.fail, []); assert.deepEqual(page.pressed, ['Not now', 'Allow']); assert.deepEqual([page.st.hh, page.st.mm], [18, 0]);
+});
+test('通行密钥窗口没有取消按钮：一个都不点，定时停下并报出标题', async () => {
+  page = fakePage({ modals: [[PASSKEY, 'Create passkey'], [ASK, 'Cancel', 'Allow']] }); const r = await fill({ caption: CAP }, AT);
+  assert.deepEqual(page.pressed, []); assert.equal(r.fail.length, 1); assert.ok(r.fail[0].includes(PASSKEY), r.fail[0]);
 });
 
 test('话题：只选完全同名的联想项；列表里没有的留成普通文字并写明', async () => {

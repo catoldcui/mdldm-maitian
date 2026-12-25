@@ -19,7 +19,7 @@
 第一个提交（22f13a7）是原样拷贝，逐字节一致。之后改了：
 
 - `lib/platforms/youtube.js`：中文和英文 Studio 都认；定时按页面显示的时区换算并核对；取链接同时看 Videos 和 Shorts；没有说明、没有封面也能填。
-- `lib/platforms/tiktok.js`：新增。
+- `lib/platforms/tiktok.js`：新增；遇到通行密钥的推广弹窗自己点取消（`../src/tiktok-passkey.mjs`）。
 - `lib/platforms/x.js`、`lib/platforms/instagram.js`：定时按浏览器时区换算，不再固定按北京时间。
 - `lib/publish.js`：注册 TikTok；把定时的时间点和 `timezone` 交给适配器。
 - `lib/bundle.js`：加 TikTok 的字段规则；定时写错时的提示改了例子。

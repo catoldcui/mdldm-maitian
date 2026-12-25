@@ -2,8 +2,10 @@
 import * as drv from './driver.mjs';
 import { timezone } from './timezone.mjs';
 import { ttList, ttSame, ttCheckSchedule, TT_FORM, TT_CHECKS, TT_SCHEDULE, TT_MODALS, TT_TITLE, TT_BUTTONS, TT_POST_BTN, TT_SCHEDULE_BTN } from './tiktok-studio.mjs';
+import { ttNoPasskey } from './tiktok-passkey.mjs';
 
-export const ttRows = (caption) => drv.withTab('https://www.tiktok.com/tiktokstudio/content', async (id) => ttSame(await ttList((e) => drv.evaluate(id, e), drv.sleep), caption), { wait: 5000 });
+const passkey = (id, log) => ttNoPasskey((e) => drv.evaluate(id, e), drv.sleep, log);
+export const ttRows = (caption, log) => drv.withTab('https://www.tiktok.com/tiktokstudio/content', async (id) => { await passkey(id, log); return ttSame(await ttList((e) => drv.evaluate(id, e), drv.sleep), caption); }, { wait: 5000 });
 
 const flat = (s) => String(s || '').replace(/[\s\u200b\ufeff]+/g, '');
 const names = (rows) => rows.map(r => `${r.state} ${r.label}`.trim()).join('；');
@@ -25,14 +27,15 @@ async function ttWaitChecks(tabId) {
 
 // 全部核对过才点一次 Post / Schedule，再去作品列表确认。点之前先调 onClick 记下「点过了」，之后不管结果如何都不再点。
 // 立即发布在真实页面上走通过：先显示审核中、仅自己可见，一两分钟后变成 Everyone（2026-12-23）
-export async function ttSubmit(tabId, caption, scheduleIso, onClick) {
+export async function ttSubmit(tabId, caption, scheduleIso, onClick, log) {
   const at = scheduleIso ? Date.parse(scheduleIso) : null, want = at ? 'Schedule' : 'Post', no = (m) => ({ ok: false, reason: `TikTok ${m}，没点` });
   const waited = await ttWaitChecks(tabId);
   if (waited) return no(waited);
   // 查重要另开页面，先做；表单最后读，读完马上点
-  const dup = await ttRows(caption);
+  const dup = await ttRows(caption, log);
   if (!dup) return no('作品列表没读到，不知道有没有重复');
   if (dup.length) return no(`上已有 ${dup.length} 条同文案的作品（${names(dup)}）`);
+  if (await passkey(tabId, log) === false) return no('页面上开着通行密钥弹窗，没能自动关掉');
   const f = await drv.evaluate(tabId, TT_FORM).catch(() => null);
   if (!f || f.caption === null) return no('上传页不见了，或显示上传失败');
   if (!f.done) return no('视频还没传完');
@@ -49,8 +52,9 @@ export async function ttSubmit(tabId, caption, scheduleIso, onClick) {
   let rows = null, asks = [];
   for (let i = 0; i < 7; i++) {   // 列表刷新可能慢：最多看 3 分钟左右
     await drv.sleep(i ? 30000 : 8000);
-    asks = await drv.evaluate(tabId, `${TT_MODALS}.map(${TT_TITLE})`).catch(() => []);   // 发完页面会跳走，读不到很正常
-    rows = await ttRows(caption).catch(() => null);
+    await passkey(tabId, log);
+    asks = awaitdrv.evaluate(tabId, `${TT_MODALS}.map(${TT_TITLE})`).catch(() => []);   // 发完页面会跳走，读不到很正常
+    rows = await ttRows(caption, log).catch(() => null);
     if (rows && rows.length) break;
   }
   const r = rows && rows.length === 1 ? rows[0] : null, wait = r && r.state === '处理中';

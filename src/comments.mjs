@@ -9,6 +9,7 @@
 import * as drv from './driver.mjs';
 import { sameLink, videoKey } from './comment-plan.mjs';
 import { IG_POST, IG_USER } from './instagram-web.mjs';
+import { ttNoPasskey } from './tiktok-passkey.mjs';
 
 const SEEN = `(e=>!!e&&e.getClientRects().length>0)`, TXT = `(e=>((e&&e.innerText)||'').replace(/[\\u200b\\ufeff]/g,'').replace(/\\s+/g,' ').trim())`;
 const all = (sel) => `[...document.querySelectorAll('${sel}')].filter(${SEEN})`;
@@ -90,13 +91,19 @@ export function commentGate(id, s, { vid, title }) {
   return null;
 }
 
+// 读一次页面。TikTok 上开着弹窗时先看是不是通行密钥那个，是就关掉再读；别的弹窗原样留在结果里
+async function read(T, id, log) {
+  const snap = () => drv.evaluate(T, SITES[id].snap), s = await snap();
+  return id === 'tiktok' && s?.dialogs.length && await ttNoPasskey((e) => drv.evaluate(T, e), drv.sleep, log) ? snap() : s;
+}
+
 // 等页面和已有的评论都读出来：{ s } 或 { out }（不能继续的原因）
-async function settle(T, id, want) {
+async function settle(T, id, want, log) {
   let s = null;
   for (let i = 0, calm = 0; i < 14; i++) {
     await drv.evaluate(T, SITES[id].reach(i)).catch(() => {});
     await drv.sleep(2500);
-    s = await drv.evaluate(T, SITES[id].snap).catch(() => null);
+    s = await read(T, id, log).catch(() => null);
     if (!s || s.ids.some(x => !x)) continue;
     const out = commentGate(id, s, want); if (out) return { out };
     // 一条评论都没有的，连看三次才算数，免得抓到加载中途
@@ -107,7 +114,7 @@ async function settle(T, id, want) {
 // 再开一页看自己的评论在不在。
 // shortcut: 发之前查重和发完确认都只看第一屏的二十条左右，刚公开的视频够用。评论很多时，发完看不见自己的会停在「没确认上」；
 // 发之前看不见你更早手动发的那条，会再发一条（麦田自己发过的记在 hub.db 里，不受影响）。真碰到了再往下翻页读
-export const lookAgain = (id, url, want) => drv.withTab(url, async (T) => { const { s, out } = await settle(T, id, want); return { s, found: !!s && hasLink(s.mine, want.link), why: out ? out.detail : '' }; }, { wait: 5000 });
+export const lookAgain = (id, url, want, log) => drv.withTab(url, async (T) => { const { s, out } = await settle(T, id, want, log);return { s, found: !!s && hasLink(s.mine, want.link), why: out ? out.detail : '' }; }, { wait: 5000 });
 
 // 发一条。返回 { state, detail }：
 //   posted  页面上有这一条了（刚发的，或者本来就有）
@@ -115,24 +122,24 @@ export const lookAgain = (id, url, want) => drv.withTab(url, async (T) => { cons
 //   stopped 没点发送，原因在 detail
 //   clicked 点过发送，但没在页面上看到。不管怎样都不再点
 // clicked = 以前点过发送：只回来看，不再点。onClick 在点之前调用，用来记下「点过了」
-export async function postComment(id, { url, title, link, body }, { clicked = false, onClick }) {
+export async function postComment(id, { url, title, link, body }, { clicked = false, onClick, log }) {
   const S = SITES[id], vid = videoKey(id, url), want = { vid, title, link }; let sent = false, seen = [];
   if (!vid) return stop(`视频链接「${url}」认不出是哪条视频`);
   const page = S.page(vid, url), lost = (m) => ({ state: 'clicked', detail: `点了发送，但页面上没看到这条评论${m ? `（${m}）` : ''}。请到视频下面看一眼；确实没有就自己发，这里不会再点第二次` });
   try {
     const early = await drv.withTab(page, async (T) => {
-      const { s, out } = await settle(T, id, want);
+      const { s, out } = await settle(T, id, want, log);
       if (out) return clicked ? lost(out.detail) : out;
       if (hasLink(s.mine, link)) return { state: 'posted', detail: clicked ? '回来看到已经发出去了' : '自己已经发过带这个链接的评论，没有再发' };
       if (clicked) return lost('');
       if (!s.boxes.length && S.open) { await drv.evaluate(T, S.open); await drv.sleep(1500); }
-      const b = await drv.evaluate(T, S.snap);
+      const b = await read(T, id, log);   // 弹窗开着会抢走打字的焦点
       if (b.boxes.length !== 1) return stop(`评论框有 ${b.boxes.length} 个，要恰好 1 个`);
       if (b.boxes[0]) return stop('评论框里已经有字');
       if (!await drv.typeInto(T, S.box, body)) return stop('评论框不见了');
       // 全部再读一遍，读完马上点
       let f = null;
-      for (let i = 0; i < 5 && !(f && f.send.length === 1 && !f.send[0].off); i++) { await drv.sleep(800); f = await drv.evaluate(T, S.snap); }
+      for (let i = 0; i < 5 && !(f && f.send.length === 1 && !f.send[0].off); i++) { await drv.sleep(800); f = await read(T, id, log); }
       const bad = commentGate(id, f, want); if (bad) return bad;
       if (f.boxes.length !== 1 || flat(f.boxes[0]) !== flat(body)) return stop(`评论框里的字和要发的不一致（${f.boxes.length === 1 ? `写进去 ${flat(f.boxes[0]).length} 字，要 ${flat(body).length} 字` : `有 ${f.boxes.length} 个框`}）`);
       if (f.send.length !== 1) return stop(`发送按钮有 ${f.send.length} 个，要恰好 1 个`);
@@ -150,7 +157,7 @@ export async function postComment(id, { url, title, link, body }, { clicked = fa
   let why = '';
   for (let i = 0; i < 3; i++) {   // 另开一页看，不信发完那一刻页面上先画出来的样子
     if (i) await drv.sleep(20000);
-    const r = await lookAgain(id, page, want).catch((e) => ({ why: e.message }));
+    const r = await lookAgain(id, page, want, log).catch((e) => ({ why: e.message }));
     if (r.found) return { state: 'posted', detail: '已发，回页面看到了' };
     why = r.why;
   }
