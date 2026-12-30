@@ -33,7 +33,7 @@ import { TT_BOX } from './tiktok-studio.mjs';
 import { ytDraft, ytSettled, ytTimed } from './youtube-studio.mjs';
 import { COMMENT_SITES, commentOf, videoKey } from './comment-plan.mjs';
 import { postComment } from './comments.mjs';
-import { retroCommentAll, collectTargets, xcRecord, inBlockedWindow } from './retro-comment.mjs';
+import { retroCommentAll, collectTargets, xcRecord } from './retro-comment.mjs';
 import { holdPublishLock } from './publish-lock.mjs';
 import { timezone } from './timezone.mjs';
 import { toIso, hasOffset, instants, wallTime, wallText } from './when.mjs';
@@ -149,7 +149,7 @@ async function commentCommand() {
 //   --dry-run: 演练模式，只显示目标清单，不发送
 //
 // Chrome 锁路径：MAITIAN_DB 同目录的 chrome.lock 目录。遇到锁被占则等，每 30 秒检查一次。
-// 结果写到 --out 指定的文件（默认 <MAITIAN_DB 目录>/补评论结果.md），每处理完一条就更新。
+// 结果写到 --out 指定的文件（默认 <MAITIAN_DB 目录>/补评论运行记录.md，每次运行覆盖），每处理完一条就更新。
 async function retroCommentCommand() {
   const body = opt('--text');
   if (!body) throw refuse('--text 必填，格式：hub retro-comment --text "评论内容"');
@@ -161,7 +161,7 @@ async function retroCommentCommand() {
   const outArg = opt('--out');
   const outFile = outArg || (() => {
     const dbPath = process.env.MAITIAN_DB;
-    return dbPath ? path.join(path.dirname(dbPath), '补评论结果.md') : path.join(process.cwd(), '补评论结果.md');
+    return dbPath ? path.join(path.dirname(dbPath), '补评论运行记录.md') : path.join(process.cwd(), '补评论运行记录.md');
   })();
 
   // 如果指定了 <id>，只处理这一期
@@ -223,11 +223,11 @@ async function retroCommentCommand() {
   // 写结果文件的辅助
   const lines = [];   // 每处理一条追加
   const header = `# 补评论结果\n\n评论文字：${body}\n运行时间：${new Date().toISOString()}\n\n| 平台 | 链接 | 结果 | 原因 |\n|---|---|---|---|\n`;
-  const writeResult = (pending) => {
+  const writeResult = (pending, done = false) => {
     const rows = lines.map(l => `| ${l.platform} | ${l.url} | ${l.state} | ${l.detail} |`).join('\n');
     const tail = pending.length
       ? `\n\n## 待处理（${pending.length} 条）\n\n${pending.map(p => `- ${p.platform} ${p.url}  （${p.detail}）`).join('\n')}`
-      : '\n\n所有视频均已处理完毕。';
+      : done ? '\n\n所有视频均已处理完毕。' : '\n\n运行中，还没处理完。';
     const note = '\n\n## 是否需要重启守护进程\n\n此次只修改了 hub.db meta 表，新增了 xc: 前缀的评论记录，**不需要重启守护进程**。\n';
     fs.writeFileSync(outFile, header + (rows || '（暂无结果）') + tail + note, 'utf8');
   };
@@ -235,6 +235,8 @@ async function retroCommentCommand() {
 
   if (!dryRun) {
     await acquireLock();
+    // 被超时或 Ctrl-C 结束时 finally 不会跑，这里放锁
+    for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(sig, () => { releaseLock(); process.exit(1); });
     await drv.ensure();
   }
   const pending = [];   // 还没处理的（达到上限或其他）
@@ -242,14 +244,14 @@ async function retroCommentCommand() {
     const results = await retroCommentAll(platforms, body, {
       maxPerPlatform, dryRun,
       onProgress: (item) => {
-        const stateLabel = item.state === 'posted' ? (item.skipped ? '已发（跳过）' : '已发') : item.state === 'stopped' ? '失败' : item.state === 'pending' ? '待处理' : item.state;
+        const stateLabel = item.state === 'posted' ? (item.skipped ? '已发（跳过）' : '已发') : item.state === 'stopped' ? '失败' : item.state === 'pending' ? '待处理' : item.state === 'clicked' ? '未确认（点过发送）' : item.state;
         console.log(`${item.platform} ${item.state === 'posted' && item.skipped ? '⏭' : item.state === 'posted' ? '✅' : item.state === 'stopped' ? '❌' : '⏳'} ${item.url} → ${stateLabel}${item.detail ? `（${item.detail.slice(0, 80)}）` : ''}`);
         lines.push({ platform: item.platform, url: item.url, state: stateLabel, detail: (item.detail || '').slice(0, 150) });
         writeResult([]);  // 进行中先写，处理完后再更新 pending
       },
     });
     for (const r of results) { if (r.state === 'pending') pending.push(r); }
-    writeResult(pending);
+    writeResult(pending, true);
     // 汇总
     const posted = results.filter(r => r.state === 'posted' && !r.skipped).length;
     const skipped = results.filter(r => r.state === 'posted' && r.skipped).length;

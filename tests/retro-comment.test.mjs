@@ -122,7 +122,7 @@ test('hub retro-comment --dry-run 生成结果文件', (t) => {
   const { hub, addPub, dbPath } = makeEnv(t);
   addPub('ep1', 'instagram', 'https://www.instagram.com/reel/Rtest1/', { instagram: { caption: 'IG cap' } });
   addPub('ep2', 'instagram', 'https://www.instagram.com/reel/Rtest2/', { instagram: { caption: 'IG cap2' } });
-  const outFile = path.join(path.dirname(dbPath), '补评论结果.md');
+  const outFile = path.join(path.dirname(dbPath), '补评论运行记录.md');
   const r = hub('retro-comment', '--dry-run', '--text', 'Promo result test', '--only', 'instagram');
   assert.equal(r.status, 0, r.stderr);
   assert.ok(fs.existsSync(outFile), '结果文件应已生成');
@@ -167,3 +167,29 @@ console.log(JSON.stringify({
   assert.ok(!notFound, 'hasText 不应找到不存在的评论');
   assert.ok(flat, 'hasText 应忽略空白差异');
 });
+
+test('hasText：读出来的整行带用户名和时间也认得', (t) => {
+  const { run } = makeEnv(t);
+  const r = run(`
+import { hasText } from './src/comments.mjs';
+console.log(hasText([{ text: 'some_user Free codes! 2h Reply', links: [] }], 'Free codes!'));
+`);
+  assert.equal(r.stdout.trim(), 'true', r.stderr);
+});
+
+// 假的发送函数，看批量逻辑试了几条
+function batch(t, state, opts) {
+  const { run, addPub } = makeEnv(t);
+  for (let i = 0; i < 4; i++) addPub(`ep${i}`, 'tiktok', `https://www.tiktok.com/@u/video/71000${i}`, { tiktok: { caption: 'c' } });
+  const r = run(`
+import { retroCommentAll } from './src/retro-comment.mjs';
+let n = 0;
+const res = await retroCommentAll(['tiktok'], 'x', { delayMs: [0, 0], blocked: () => false, ...${JSON.stringify(opts)}, post: async () => (n++, { state: '${state}', detail: '' }) });
+console.log(JSON.stringify({ n, pending: res.filter(x => x.state === 'pending').length }));
+`);
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout.trim());
+}
+test('点了发送没确认上：这个平台本次只试这一条', (t) => assert.deepEqual(batch(t, 'clicked', {}), { n: 1, pending: 3 }));
+test('没点就停下：这个平台本次只试这一条', (t) => assert.deepEqual(batch(t, 'stopped', {}), { n: 1, pending: 3 }));
+test('上限按试过的条数算', (t) => assert.deepEqual(batch(t, 'posted', { maxPerPlatform: 2 }), { n: 2, pending: 2 }));

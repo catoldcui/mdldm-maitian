@@ -2,7 +2,8 @@
 // 防重靠 meta 表里的 xc:{bodyKey}:{platform}:{videoKey}，不占用原评论的 comment: 键；
 // 同一条视频、同一段评论文字只发一次。
 // 每条之间隔 60-120 秒，每个平台一次最多 maxPerPlatform 条；
-// 避开洛杉矶时间 10:00、17:00、20:00 前后 15 分钟（等到窗口过去再发）。
+// 某个平台有一条没发成或没确认上，这个平台本次就停。
+// 到了洛杉矶时间 10:00、17:00、20:00 前后 15 分钟就整个结束（不占着 Chrome 干等），过后重跑。
 import path from 'node:path';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -91,67 +92,43 @@ export async function retroCommentOne(platform, url, title, body, { log: logFn }
 //   dryRun = false   演练模式：只收集不发送
 // 返回 results 数组，每个元素 { platform, url, episodeId, state, detail, skipped }
 export async function retroCommentAll(platforms, body, opts = {}) {
-  const { maxPerPlatform = 15, delayMs = [60000, 120000], onProgress, dryRun = false } = opts;
+  const { maxPerPlatform = 15, delayMs = [60000, 120000], onProgress, dryRun = false, post = retroCommentOne, blocked = inBlockedWindow } = opts;
   const targets = collectTargets(platforms);
   const results = [];
-  const counts = {}; // 本次已新发的条数（跳过的不算）
+  const counts = {}; // 本次每个平台试过的条数，不管成没成（跳过、只回看的不算）
   for (const id of platforms) counts[id] = 0;
+  const halted = {}; // 平台 -> 停下的原因
+  let windowHit = false;
+  const push = (r) => { results.push(r); onProgress?.(r); };
 
   for (const platform of platforms) {
     const list = targets[platform];
     for (const item of list) {
-      // 已达本次上限
-      if (counts[platform] >= maxPerPlatform) {
-        const r = { platform, url: item.url, episodeId: item.episodeId, state: 'pending', detail: `等下次运行（已达本次上限 ${maxPerPlatform} 条）` };
-        results.push(r);
-        onProgress?.(r);
-        continue;
-      }
-      // 已发过（不占名额）
+      const base = { platform, url: item.url, episodeId: item.episodeId };
       const old = xcRecord(platform, item.vk, body);
-      if (old && old.state === 'posted') {
-        const r = { platform, url: item.url, episodeId: item.episodeId, state: 'posted', detail: old.detail, skipped: true };
-        results.push(r);
-        onProgress?.(r);
-        continue;
-      }
+      // 已发过（不占名额）
+      if (old && old.state === 'posted') { push({ ...base, state: 'posted', detail: old.detail, skipped: true }); continue; }
+      // 点过发送的只回去看，不会再点：不占名额，也不让平台停下
+      const recheck = old?.state === 'clicked';
+      if (windowHit) { push({ ...base, state: 'pending', detail: '到了 10:00/17:00/20:00 前后 15 分钟，过后重跑' }); continue; }
+      if (!recheck && halted[platform]) { push({ ...base, state: 'pending', detail: halted[platform] }); continue; }
+      if (!recheck && counts[platform] >= maxPerPlatform) { push({ ...base, state: 'pending', detail: `等下次运行（已达本次上限 ${maxPerPlatform} 条）` }); continue; }
       // 演练模式
-      if (dryRun) {
-        const r = { platform, url: item.url, episodeId: item.episodeId, state: 'pending', detail: '演练模式，不发' };
-        results.push(r);
-        onProgress?.(r);
-        counts[platform]++;
-        continue;
-      }
-      // 检查时间窗口：在限制时间窗口内就等（每次最多等 20 分钟）
-      for (let w = 0; w < 24 && inBlockedWindow(); w++) {
-        console.log('在限制时间窗口内（10:00/17:00/20:00 ±15 分钟），等 5 分钟...');
-        await drv.sleep(300000);
-      }
-      if (inBlockedWindow()) {
-        const r = { platform, url: item.url, episodeId: item.episodeId, state: 'stopped', detail: '仍在限制时间窗口内，本次跳过' };
-        results.push(r);
-        onProgress?.(r);
-        continue;
-      }
-      // 实际发送
-      let r;
+      if (dryRun) { push({ ...base, state: 'pending', detail: '演练模式，不发' }); counts[platform]++; continue; }
+      if (blocked()) { windowHit = true; push({ ...base, state: 'pending', detail: '到了 10:00/17:00/20:00 前后 15 分钟，过后重跑' }); continue; }
       if (item.title === null) {
-        r = { platform, url: item.url, episodeId: item.episodeId, state: 'stopped', detail: '读不到 publish.json 里的标题，跳过（安全起见不发）' };
-        dbLog(item.episodeId, platform, 'retro-comment', r.detail);
-      } else {
-        const result = await retroCommentOne(platform, item.url, item.title, body,
-          { log: (m) => dbLog(item.episodeId, platform, 'retro-comment', m) });
-        r = { platform, url: item.url, episodeId: item.episodeId, ...result };
+        const detail = '读不到 publish.json 里的标题，跳过（安全起见不发）';
+        dbLog(item.episodeId, platform, 'retro-comment', detail);
+        push({ ...base, state: 'stopped', detail });
+        continue;
       }
-      results.push(r);
-      onProgress?.(r);
-      if (!r.skipped && r.state === 'posted') counts[platform]++;
-      // 发完等 60-120 秒（无论成功失败，避免过于频繁）
-      if (!r.skipped) {
-        const delay = delayMs[0] + Math.floor(Math.random() * (delayMs[1] - delayMs[0]));
-        await drv.sleep(delay);
-      }
+      const r = { ...base, ...await post(platform, item.url, item.title, body, { log: (m) => dbLog(item.episodeId, platform, 'retro-comment', m) }) };
+      push(r);
+      if (r.skipped || recheck) continue;
+      if (r.state !== 'later') counts[platform]++;
+      if (r.state !== 'posted' && r.state !== 'later') halted[platform] = `本平台有一条${r.state === 'clicked' ? '点了发送没确认上' : '没发成'}，本次停下`;
+      // 发完等 60-120 秒
+      await drv.sleep(delayMs[0] + Math.floor(Math.random() * (delayMs[1] - delayMs[0])));
     }
   }
   return results;

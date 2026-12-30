@@ -79,8 +79,8 @@ const quote = (l) => `「${l.map(x => x.slice(0, 40)).join('」「')}」`;
 
 // 自己发的评论里有没有这个链接。YouTube 看链接真正指向的地址（显示的字可能被截短），TikTok 的链接只是文字
 export const hasLink = (mine, link) => mine.some(m => m.links.some(l => sameLink(l, link)) || m.text.split(' ').some(w => sameLink(w, link)));
-// 自己发的评论里有没有这段文字（全字符串匹配，空白规范化后比较）
-export const hasText = (mine, body) => mine.some(m => flat(m.text) === flat(body));
+// 自己发的评论里有没有这段文字（忽略空白）。Instagram 读出来的是整行，带用户名和时间，所以只要求包含
+export const hasText = (mine, body) => mine.some(m => flat(m.text).includes(flat(body)));
 
 // 页面是不是这条视频、是不是自己、是不是公开。没问题返回 null。字段读不到一律不当成没问题
 export function commentGate(id, s, { vid, title }) {
