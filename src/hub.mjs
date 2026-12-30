@@ -33,6 +33,7 @@ import { TT_BOX } from './tiktok-studio.mjs';
 import { ytDraft, ytSettled, ytTimed } from './youtube-studio.mjs';
 import { COMMENT_SITES, commentOf, videoKey } from './comment-plan.mjs';
 import { postComment } from './comments.mjs';
+import { retroCommentAll, collectTargets, xcRecord, inBlockedWindow } from './retro-comment.mjs';
 import { holdPublishLock } from './publish-lock.mjs';
 import { timezone } from './timezone.mjs';
 import { toIso, hasOffset, instants, wallTime, wallText } from './when.mjs';
@@ -139,7 +140,129 @@ async function commentCommand() {
   } finally { held.release(); }
 }
 
-// 还等着发评论的：写了链接、还没试过。写错了也算，发的时候会记下原因
+// hub retro-comment [<id>] [--only youtube,tiktok,instagram] --text "..." [--max <n>] [--dry-run]
+//   在已发布视频下补发一条额外评论（不带链接）。同一视频同一段文字只发一次。
+//   <id>: 只对这一期补发；省略则对所有已发布视频补发。
+//   --only: 只处理指定平台
+//   --text: 评论文字（必填）
+//   --max: 每个平台本次最多发几条，默认 15
+//   --dry-run: 演练模式，只显示目标清单，不发送
+//
+// Chrome 锁路径：MAITIAN_DB 同目录的 chrome.lock 目录。遇到锁被占则等，每 30 秒检查一次。
+// 结果写到 --out 指定的文件（默认 <MAITIAN_DB 目录>/补评论结果.md），每处理完一条就更新。
+async function retroCommentCommand() {
+  const body = opt('--text');
+  if (!body) throw refuse('--text 必填，格式：hub retro-comment --text "评论内容"');
+  const onlyArg = opt('--only');
+  const platforms = (onlyArg ? onlyArg.split(',') : COMMENT_SITES).filter(id => COMMENT_SITES.includes(id));
+  if (!platforms.length) throw refuse(`--only 只能填 ${COMMENT_SITES.join(',')} 里的平台`);
+  const maxPerPlatform = +(opt('--max') || 15);
+  const dryRun = args.includes('--dry-run');
+  const outArg = opt('--out');
+  const outFile = outArg || (() => {
+    const dbPath = process.env.MAITIAN_DB;
+    return dbPath ? path.join(path.dirname(dbPath), '补评论结果.md') : path.join(process.cwd(), '补评论结果.md');
+  })();
+
+  // 如果指定了 <id>，只处理这一期
+  const idArg = args[1] && !args[1].startsWith('--') ? args[1] : null;
+  let targetEps = null;
+  if (idArg) {
+    const ep = getEpisode(idArg); if (!ep) throw refuse('没有这一期，先 hub status 看 id');
+    targetEps = [ep];
+  }
+
+  // Chrome 锁
+  const dbPath = process.env.MAITIAN_DB;
+  const lockPath = dbPath ? path.join(path.dirname(dbPath), 'chrome.lock') : null;
+  const acquireLock = async () => {
+    if (!lockPath) return;
+    for (let i = 0; i < 120; i++) {   // 最多等 60 分钟
+      try { fs.mkdirSync(lockPath); return; }
+      catch (e) { if (e.code !== 'EEXIST') throw e; }
+      if (i === 0) console.log('Chrome 被其他会话占用，等待中（每 30 秒检查一次）...');
+      await drv.sleep(30000);
+    }
+    throw new Error('等待 Chrome 锁超时（60 分钟），请检查后重试');
+  };
+  const releaseLock = () => { if (lockPath) try { fs.rmdirSync(lockPath); } catch {} };
+
+  // 收集目标：指定一期 or 全部
+  const allTargets = targetEps
+    ? (() => {
+        const r = {};
+        for (const id of platforms) {
+          r[id] = [];
+          for (const ep of targetEps) {
+            const { [id]: list } = collectTargets([id]);
+            const mine = list.filter(x => x.episodeId === ep.id || x.episodeId === ep.id + '@ig');
+            r[id].push(...mine);
+          }
+        }
+        return r;
+      })()
+    : collectTargets(platforms);
+
+  // 预览目标清单
+  const totalNew = {};
+  let totalCount = 0;
+  for (const id of platforms) {
+    const list = allTargets[id] || [];
+    const need = list.filter(x => { const r = xcRecord(id, x.vk, body); return !r || r.state !== 'posted'; });
+    totalNew[id] = need.length;
+    totalCount += need.length;
+  }
+  console.log(`\n补评论目标（评论：「${body.slice(0, 60)}${body.length > 60 ? '…' : ''}」）`);
+  for (const id of platforms) {
+    const all2 = (allTargets[id] || []).length, done = all2 - totalNew[id];
+    console.log(`  ${(id === 'youtube' ? 'YouTube' : id === 'tiktok' ? 'TikTok' : 'Instagram').padEnd(12)} 共 ${all2} 条，已发 ${done} 条，待发 ${totalNew[id]} 条`);
+  }
+  console.log(`  本次最多每平台 ${maxPerPlatform} 条${dryRun ? '（演练模式）' : ''}\n`);
+  if (totalCount === 0) { console.log('所有已发布视频都已有这条评论，无需补发。'); return; }
+
+  // 写结果文件的辅助
+  const lines = [];   // 每处理一条追加
+  const header = `# 补评论结果\n\n评论文字：${body}\n运行时间：${new Date().toISOString()}\n\n| 平台 | 链接 | 结果 | 原因 |\n|---|---|---|---|\n`;
+  const writeResult = (pending) => {
+    const rows = lines.map(l => `| ${l.platform} | ${l.url} | ${l.state} | ${l.detail} |`).join('\n');
+    const tail = pending.length
+      ? `\n\n## 待处理（${pending.length} 条）\n\n${pending.map(p => `- ${p.platform} ${p.url}  （${p.detail}）`).join('\n')}`
+      : '\n\n所有视频均已处理完毕。';
+    const note = '\n\n## 是否需要重启守护进程\n\n此次只修改了 hub.db meta 表，新增了 xc: 前缀的评论记录，**不需要重启守护进程**。\n';
+    fs.writeFileSync(outFile, header + (rows || '（暂无结果）') + tail + note, 'utf8');
+  };
+  writeResult([]);
+
+  if (!dryRun) {
+    await acquireLock();
+    await drv.ensure();
+  }
+  const pending = [];   // 还没处理的（达到上限或其他）
+  try {
+    const results = await retroCommentAll(platforms, body, {
+      maxPerPlatform, dryRun,
+      onProgress: (item) => {
+        const stateLabel = item.state === 'posted' ? (item.skipped ? '已发（跳过）' : '已发') : item.state === 'stopped' ? '失败' : item.state === 'pending' ? '待处理' : item.state;
+        console.log(`${item.platform} ${item.state === 'posted' && item.skipped ? '⏭' : item.state === 'posted' ? '✅' : item.state === 'stopped' ? '❌' : '⏳'} ${item.url} → ${stateLabel}${item.detail ? `（${item.detail.slice(0, 80)}）` : ''}`);
+        lines.push({ platform: item.platform, url: item.url, state: stateLabel, detail: (item.detail || '').slice(0, 150) });
+        writeResult([]);  // 进行中先写，处理完后再更新 pending
+      },
+    });
+    for (const r of results) { if (r.state === 'pending') pending.push(r); }
+    writeResult(pending);
+    // 汇总
+    const posted = results.filter(r => r.state === 'posted' && !r.skipped).length;
+    const skipped = results.filter(r => r.state === 'posted' && r.skipped).length;
+    const stopped = results.filter(r => r.state === 'stopped').length;
+    const pend = results.filter(r => r.state === 'pending').length;
+    console.log(`\n完成：已发 ${posted} 条，跳过（已有）${skipped} 条，失败 ${stopped} 条，待下次处理 ${pend} 条`);
+    console.log(`结果已写入：${outFile}`);
+  } finally {
+    if (!dryRun) releaseLock();
+  }
+}
+
+
 const wantsComment = (ep, pj, id) => { if (!pj.platforms[id] || commentRecord(getTask(ep.id, id))) return false; try { return !!commentOf(pj, id); } catch { return true; } };
 
 // hub submit 之后附的一句：评论发了没有，没发的什么时候发。没写链接就不说
@@ -755,6 +878,7 @@ try {
   if (cmd === 'run') await run();
   else if (cmd === 'submit') await submitOne();
   else if (cmd === 'comment') await commentCommand();
+  else if (cmd === 'retro-comment') await retroCommentCommand();
   else if (cmd === 'sync') { const ep = getEpisode(args[1]); if (!ep) throw new Error('没有这一期，先 hub status 看 id'); await sync(ep, opt('--only') ? opt('--only').split(',') : null); }
   else if (cmd === 'doctor') await doctor();
   else if (cmd === 'board') { await drv.ensure(); const r = await boardSync(); console.log(JSON.stringify(r)); }
@@ -803,6 +927,6 @@ try {
     for (const e of list) { console.log(`\n【${e.id}】${e.name}  定时 ${e.schedule || '立即'}\n${table(e.id)}`); if (args.includes('--logs')) console.log(recentLogs(e.id).map(l => `  ${l.ts.slice(11, 19)} ${l.platform} ${l.action} ${l.result}`).join('\n')); }
   } else if (cmd === 'mark') { setTask(args[1], args[2], args[3], (args[4] && !args[4].startsWith('--') ? args[4] : '人工标记'), { url: opt('--url') || undefined }); setMeta(clickedKey({ id: args[1] }, args[2]), ''); log(args[1], args[2], 'mark', args[3]); console.log(table(args[1])); }
   else if (cmd === 'notify-test') await notify('发布中控已接通 ✅');
-  else console.log('用法：hub login [--only a,b] | doctor [--only a,b] [--quiet] | run <工程目录> [--only a,b] [--force] [--no-publish] [--foreground] | status [id] [--logs] | sync <id> | followers [--skip xhs] | metrics [id] [--skip xhs] | metrics-accounts [--skip a,b] | metrics-login <bilibili[@账号]> | mark <id> <平台> <状态> | submit <id> <instagram|threads|youtube|x|tiktok> [--foreground] | comment <id> [--only youtube,tiktok] | daemon');
+  else console.log('用法：hub login [--only a,b] | doctor [--only a,b] [--quiet] | run <工程目录> [--only a,b] [--force] [--no-publish] [--foreground] | status [id] [--logs] | sync <id> | followers [--skip xhs] | metrics [id] [--skip xhs] | metrics-accounts [--skip a,b] | metrics-login <bilibili[@账号]> | mark <id> <平台> <状态> | submit <id> <instagram|threads|youtube|x|tiktok> [--foreground] | comment <id> [--only youtube,tiktok] | retro-comment [<id>] --text "评论文字" [--only youtube,tiktok,instagram] [--max 15] [--dry-run] | daemon');
 } catch (e) { console.error('出错：' + e.message); if (!e.quiet) await notify(`❌ 发布中控出错：${e.message.slice(0, 300)}${helpTip()}`); code = 1; }
 await drv.close(); db.close(); process.exit(code);

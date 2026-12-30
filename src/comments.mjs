@@ -79,6 +79,8 @@ const quote = (l) => `「${l.map(x => x.slice(0, 40)).join('」「')}」`;
 
 // 自己发的评论里有没有这个链接。YouTube 看链接真正指向的地址（显示的字可能被截短），TikTok 的链接只是文字
 export const hasLink = (mine, link) => mine.some(m => m.links.some(l => sameLink(l, link)) || m.text.split(' ').some(w => sameLink(w, link)));
+// 自己发的评论里有没有这段文字（全字符串匹配，空白规范化后比较）
+export const hasText = (mine, body) => mine.some(m => flat(m.text) === flat(body));
 
 // 页面是不是这条视频、是不是自己、是不是公开。没问题返回 null。字段读不到一律不当成没问题
 export function commentGate(id, s, { vid, title }) {
@@ -111,10 +113,10 @@ async function settle(T, id, want, log) {
   }
   return { out: stop(!s || s.ids.some(x => !x) ? '视频页没读到' : !s.entry ? '没找到评论框，可能关了评论，也可能页面改版了' : '已有的评论没读出来，不知道有没有发过') };
 }
-// 再开一页看自己的评论在不在。
+// 再开一页看自己的评论在不在。checkFn 由调用方传入，默认用 hasLink 查链接；不带链接的评论传 hasText。
 // shortcut: 发之前查重和发完确认都只看第一屏的二十条左右，刚公开的视频够用。评论很多时，发完看不见自己的会停在「没确认上」；
 // 发之前看不见你更早手动发的那条，会再发一条（麦田自己发过的记在 hub.db 里，不受影响）。真碰到了再往下翻页读
-export const lookAgain = (id, url, want, log) => drv.withTab(url, async (T) => { const { s, out } = await settle(T, id, want, log);return { s, found: !!s && hasLink(s.mine, want.link), why: out ? out.detail : '' }; }, { wait: 5000 });
+export const lookAgain = (id, url, want, log, checkFn) => drv.withTab(url, async (T) => { const { s, out } = await settle(T, id, want, log); const found = !!s && (checkFn ? checkFn(s.mine) : hasLink(s.mine, want.link)); return { s, found, why: out ? out.detail : '' }; }, { wait: 5000 });
 
 // 发一条。返回 { state, detail }：
 //   posted  页面上有这一条了（刚发的，或者本来就有）
@@ -123,14 +125,17 @@ export const lookAgain = (id, url, want, log) => drv.withTab(url, async (T) => {
 //   clicked 点过发送，但没在页面上看到。不管怎样都不再点
 // clicked = 以前点过发送：只回来看，不再点。onClick 在点之前调用，用来记下「点过了」
 export async function postComment(id, { url, title, link, body }, { clicked = false, onClick, log }) {
-  const S = SITES[id], vid = videoKey(id, url), want = { vid, title, link }; let sent = false, seen = [];
+  const S = SITES[id], vid = videoKey(id, url), want = { vid, title, link, body };
+  // 有链接：看评论里有没有这个链接；没链接：看有没有完全一样的文字
+  const checkFound = link ? (mine) => hasLink(mine, link) : (mine) => hasText(mine, body);
+  let sent = false, seen = [];
   if (!vid) return stop(`视频链接「${url}」认不出是哪条视频`);
   const page = S.page(vid, url), lost = (m) => ({ state: 'clicked', detail: `点了发送，但页面上没看到这条评论${m ? `（${m}）` : ''}。请到视频下面看一眼；确实没有就自己发，这里不会再点第二次` });
   try {
     const early = await drv.withTab(page, async (T) => {
       const { s, out } = await settle(T, id, want, log);
       if (out) return clicked ? lost(out.detail) : out;
-      if (hasLink(s.mine, link)) return { state: 'posted', detail: clicked ? '回来看到已经发出去了' : '自己已经发过带这个链接的评论，没有再发' };
+      if (checkFound(s.mine)) return { state: 'posted', detail: clicked ? '回来看到已经发出去了' : (link ? '自己已经发过带这个链接的评论，没有再发' : '自己已经发过这条评论，没有再发') };
       if (clicked) return lost('');
       if (!s.boxes.length && S.open) { await drv.evaluate(T, S.open); await drv.sleep(1500); }
       const b = await read(T, id, log);   // 弹窗开着会抢走打字的焦点
@@ -157,7 +162,7 @@ export async function postComment(id, { url, title, link, body }, { clicked = fa
   let why = '';
   for (let i = 0; i < 3; i++) {   // 另开一页看，不信发完那一刻页面上先画出来的样子
     if (i) await drv.sleep(20000);
-    const r = await lookAgain(id, page, want, log).catch((e) => ({ why: e.message }));
+    const r = await lookAgain(id, page, want, log, checkFound).catch((e) => ({ why: e.message }));
     if (r.found) return { state: 'posted', detail: '已发，回页面看到了' };
     why = r.why;
   }
